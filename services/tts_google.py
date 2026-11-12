@@ -120,7 +120,7 @@ class GoogleTTSWrapper:
 
         return SynthesisChunk(audio_content=response.audio_content, timepoints=points)
 
-    def synthesize_text(self, text: str, voice_name: str) -> SynthesisChunk:
+    def synthesize_text(self, text: str, voice_name: str, speaking_rate: float = 1.0) -> SynthesisChunk:
         if not self.validate_voice(voice_name, self.MODE_HIGH_QUALITY):
             raise TTSServiceError("Unsupported high quality voice")
 
@@ -129,7 +129,10 @@ class GoogleTTSWrapper:
                 request={
                     "input": texttospeech.SynthesisInput(text=text),
                     "voice": texttospeech.VoiceSelectionParams(language_code="yue-HK", name=voice_name),
-                    "audio_config": texttospeech.AudioConfig(audio_encoding=texttospeech.AudioEncoding.MP3),
+                    "audio_config": texttospeech.AudioConfig(
+                        audio_encoding=texttospeech.AudioEncoding.MP3,
+                        speaking_rate=speaking_rate,
+                    ),
                 },
                 timeout=self.timeout_seconds,
             )

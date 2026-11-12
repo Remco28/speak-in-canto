@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from app import create_app
-from services.translation_openrouter import TranslationServiceError, TranslationTimeoutError
+from services.translation_anthropic import TranslationServiceError, TranslationTimeoutError
 
 
 class FakeTranslatorSuccess:
@@ -16,7 +16,7 @@ class FakeTranslatorSuccess:
         return type(
             "Result",
             (),
-            {"translation": "Hello world.", "provider": "openrouter", "model": "openrouter/free"},
+            {"translation": "Hello world.", "provider": "anthropic", "model": "claude-sonnet-5-5"},
         )()
 
 
@@ -45,13 +45,13 @@ class TranslationRouteTests(unittest.TestCase):
         self.app.config["TESTING"] = True
         self.client = self.app.test_client()
 
-    @patch("routes_translate.OpenRouterTranslationService", FakeTranslatorSuccess)
+    @patch("routes_translate.AnthropicTranslationService", FakeTranslatorSuccess)
     def test_translate_success(self):
         response = self.client.post("/api/translate", json={"text": "你好"})
         self.assertEqual(response.status_code, 200)
         data = response.get_json()
         self.assertEqual(data["translation"], "Hello world.")
-        self.assertEqual(data["provider"], "openrouter")
+        self.assertEqual(data["provider"], "anthropic")
 
     def test_translate_rejects_empty(self):
         response = self.client.post("/api/translate", json={"text": "    "})
@@ -61,16 +61,16 @@ class TranslationRouteTests(unittest.TestCase):
         response = self.client.post("/api/translate", json={"text": "你" * 30})
         self.assertEqual(response.status_code, 413)
 
-    @patch("routes_translate.OpenRouterTranslationService", FakeTranslatorTimeout)
+    @patch("routes_translate.AnthropicTranslationService", FakeTranslatorTimeout)
     def test_translate_timeout_maps_504(self):
         response = self.client.post("/api/translate", json={"text": "你好"})
         self.assertEqual(response.status_code, 504)
 
-    @patch("routes_translate.OpenRouterTranslationService", FakeTranslatorError)
+    @patch("routes_translate.AnthropicTranslationService", FakeTranslatorError)
     def test_translate_provider_error_maps_502(self):
         response = self.client.post("/api/translate", json={"text": "你好"})
         self.assertEqual(response.status_code, 502)
-        self.assertIn("Translation failed", response.get_json().get("error", ""))
+        self.assertEqual(response.get_json().get("error"), "Translation failed: upstream failed")
 
 
 if __name__ == "__main__":

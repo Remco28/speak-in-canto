@@ -55,18 +55,18 @@ Use one method:
 
 These prevent provider sentence-length failures from causing unbounded retry fan-out.
 
-## Translation (OpenRouter)
-- `OPENROUTER_API_KEY`
-- `OPENROUTER_MODEL` (default `openrouter/free`; change to any OpenRouter slug, e.g. a `:free` Llama/Mistral/Qwen variant or a Grok slug)
-- `OPENROUTER_BASE_URL` (default `https://openrouter.ai/api/v1`)
-- `TRANSLATION_TIMEOUT_SECONDS` (default `20`)
-- `OPENROUTER_MAX_RETRIES` (default `1`)
-  - Bounded retries for transient failures only (timeouts, connection errors,
-    `408`/`429`/`5xx`). Auth/validation errors (`400`/`401`/`403`/`404`) and
-    empty responses never retry.
-- `OPENROUTER_RETRY_BACKOFF_SECONDS` (default `1`)
-  - Base backoff between translation retries (doubles per attempt), so total
-    added delay is capped and request time cannot grow unbounded.
+## Translation (Anthropic API)
+- `ANTHROPIC_API_KEY`
+- `ANTHROPIC_MODEL` (default `claude-sonnet-5-5`; any current Claude model ID,
+  e.g. `claude-haiku-5-5` for lower cost or `claude-opus-5-5` for the most careful translations)
+- `TRANSLATION_EFFORT` (default `low`; `low`/`medium`/`high`/`xhigh`/`max`.
+  Higher levels think longer and cost more; `low` is already accurate for
+  everyday Cantonese)
+- `TRANSLATION_TIMEOUT_SECONDS` (default `120`; a full 12,000-character text
+  can take over a minute)
+- `TRANSLATION_MAX_RETRIES` (default `1`)
+  - The SDK retries transient failures only (timeouts, connection errors,
+    `408`/`409`/`429`/`5xx`) with backoff. Auth/validation errors never retry.
 - `MAX_TRANSLATION_INPUT_CHARS` (default `12000`)
 
 ## Dictionary Mode (Local, No-AI)
@@ -82,9 +82,8 @@ These prevent provider sentence-length failures from causing unbounded retry fan
 FLASK_ENV=development
 PORT=8734
 GOOGLE_APPLICATION_CREDENTIALS=secrets/gcp-sa.json
-OPENROUTER_API_KEY=
-OPENROUTER_MODEL=openrouter/free
-OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+ANTHROPIC_API_KEY=
+ANTHROPIC_MODEL=claude-sonnet-5-5
 ```
 
 ## Home Server Baseline
@@ -92,9 +91,8 @@ OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 FLASK_ENV=production
 PORT=8734
 GOOGLE_APPLICATION_CREDENTIALS=/opt/canto-reader/secrets/gcp-sa.json
-OPENROUTER_API_KEY=
-OPENROUTER_MODEL=openrouter/free
-OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+ANTHROPIC_API_KEY=
+ANTHROPIC_MODEL=claude-sonnet-5-5
 DICTIONARY_ENABLED=true
 DICTIONARY_CC_CEDICT_PATH=data/dictionaries/cc-cedict.u8
 DICTIONARY_CC_CANTO_PATH=data/dictionaries/cc-canto.u8

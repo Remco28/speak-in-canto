@@ -4,7 +4,7 @@ A personal Cantonese reading app:
 - Google Cloud Text-to-Speech playback
 - Character-level sync highlighting in Standard voice mode
 - High Quality voice mode (no sync)
-- English translation via OpenRouter
+- English translation via the Anthropic API (Claude)
 - Local dictionary lookup mode (phrase-first, no AI)
 - Dictionary popup + click-to-speak with cached term audio
 
@@ -25,7 +25,7 @@ authentication, and no cloud hosting.
 - Flask + waitress (pure-Python WSGI server)
 - pywebview (desktop window, GTK + WebKit2GTK on Linux)
 - Google Cloud Text-to-Speech
-- OpenRouter (OpenAI-compatible translation API)
+- Anthropic API (`anthropic` Python SDK) for translation
 - pycantonese (local Jyutping romanization)
 
 ## Frontend Structure
@@ -51,7 +51,7 @@ It will:
 4. Create `.env` from `.env.example` if missing.
 5. Write a `.desktop` launcher ("Canto Reader") to your app menu.
 
-Then fill in `.env` with your OpenRouter key and Google TTS credentials, and
+Then fill in `.env` with your Anthropic API key and Google TTS credentials, and
 launch **Canto Reader** from the app menu. Closing the window stops the server
 and exits the process.
 
@@ -120,9 +120,9 @@ Setup guide:
   - `HQ_MAX_TRANSIENT_RETRIES` / `HQ_TRANSIENT_BACKOFF_SECONDS` (bounded
     same-chunk retries for transient 429/5xx/timeout errors; every attempt
     counts against the call and time budgets)
-- Translation retries transient OpenRouter failures only
-  (`OPENROUTER_MAX_RETRIES` / `OPENROUTER_RETRY_BACKOFF_SECONDS`); auth and
-  validation errors never retry.
+- Translation retries transient Anthropic failures only (timeouts,
+  connection errors, 429/5xx; `TRANSLATION_MAX_RETRIES`); auth and validation
+  errors never retry. The reason for a failure is shown in the app.
 - `TEMP_AUDIO_DIR` must stay inside the app `static/` folder (default
   `static/temp_audio`) so returned audio URLs remain servable; other values
   are rejected with a clear error instead of a URL that would 404.

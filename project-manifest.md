@@ -21,7 +21,7 @@ This manifest is a lightweight index of active project artifacts.
 - `run_app.py` - desktop entry point (waitress + pywebview).
 - `routes_tts.py` - synthesis API and HQ/standard handling.
 - `routes_dictionary.py` - dictionary lookup + term speech API.
-- `routes_translate.py` - English translation API (OpenRouter).
+- `routes_translate.py` - English translation API (Anthropic API).
 - `services/` - TTS, SSML, translation, dictionary, audio storage/policy helpers.
 - `templates/reader.html` and `static/js/reader.js` - primary UI/runtime frontend logic.
 

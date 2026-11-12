@@ -92,7 +92,7 @@ log "Installing Python dependencies..."
 if [ ! -f ".env" ]; then
   log "Creating .env from .env.example..."
   cp .env.example .env
-  warn "Edit .env and add OPENROUTER_API_KEY and Google TTS credentials."
+  warn "Edit .env and add ANTHROPIC_API_KEY and Google TTS credentials."
 else
   log ".env already exists; leaving it unchanged."
 fi
@@ -119,7 +119,7 @@ cat <<'EOF'
 
 Done. Next steps:
   1. Edit .env and set:
-     - OPENROUTER_API_KEY
+     - ANTHROPIC_API_KEY
      - Google TTS credentials (GOOGLE_APPLICATION_CREDENTIALS or GCP_SERVICE_ACCOUNT_JSON)
   2. Optionally add dictionary data:
        .venv/bin/python scripts/prepare_dictionary_data.py --cedict <file> --cccanto <file>

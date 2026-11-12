@@ -70,6 +70,7 @@ def synthesize():
                 tts,
                 tokens,
                 voice_name,
+                speaking_rate=speaking_rate,
                 target_max_bytes=int(current_app.config.get("HQ_TEXT_TARGET_MAX_BYTES", 350)),
                 hard_max_bytes=int(current_app.config.get("HQ_TEXT_HARD_MAX_BYTES", 700)),
                 max_split_depth=int(current_app.config.get("HQ_MAX_SPLIT_DEPTH", 8)),
@@ -121,6 +122,7 @@ def synthesize():
         "sync_mode": synthesis["sync_mode"],
         "sync_supported": synthesis["sync_supported"],
         "voice_mode": voice_mode,
+        "speaking_rate": speaking_rate,
         "jyutping_available": builder.jyutping_available,
     }
     return jsonify(response), 200
@@ -204,6 +206,7 @@ def _synthesize_high_quality(
     tts,
     tokens,
     voice_name,
+    speaking_rate=1.0,
     target_max_bytes=350,
     hard_max_bytes=700,
     max_split_depth=8,
@@ -221,6 +224,7 @@ def _synthesize_high_quality(
             tts,
             chunk_text,
             voice_name,
+            speaking_rate=speaking_rate,
             context=context,
             depth=0,
             max_split_depth=max_split_depth,
@@ -261,6 +265,7 @@ def _synthesize_high_quality_chunk_with_retry(
     transient_attempt: int = 0,
     max_transient_retries: int = 2,
     transient_backoff_seconds: float = 1.0,
+    speaking_rate: float = 1.0,
 ) -> list[bytes]:
     if start_mono is None:
         start_mono = time.monotonic()
@@ -274,7 +279,7 @@ def _synthesize_high_quality_chunk_with_retry(
     context.max_depth_seen = max(context.max_depth_seen, depth)
     context.total_calls += 1
     try:
-        chunk = tts.synthesize_text(chunk_text, voice_name)
+        chunk = tts.synthesize_text(chunk_text, voice_name, speaking_rate)
         return [chunk.audio_content]
     except TTSServiceError as exc:
         if _is_sentence_too_long_error(exc):
@@ -301,6 +306,7 @@ def _synthesize_high_quality_chunk_with_retry(
                 transient_attempt=0,
                 max_transient_retries=max_transient_retries,
                 transient_backoff_seconds=transient_backoff_seconds,
+                speaking_rate=speaking_rate,
             ) + _synthesize_high_quality_chunk_with_retry(
                 tts,
                 right,
@@ -314,6 +320,7 @@ def _synthesize_high_quality_chunk_with_retry(
                 transient_attempt=0,
                 max_transient_retries=max_transient_retries,
                 transient_backoff_seconds=transient_backoff_seconds,
+                speaking_rate=speaking_rate,
             )
 
         if transient_attempt < max_transient_retries and _is_transient_error(exc):
@@ -338,6 +345,7 @@ def _synthesize_high_quality_chunk_with_retry(
                 transient_attempt=transient_attempt + 1,
                 max_transient_retries=max_transient_retries,
                 transient_backoff_seconds=transient_backoff_seconds,
+                speaking_rate=speaking_rate,
             )
         raise
 

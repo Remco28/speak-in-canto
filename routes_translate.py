@@ -4,8 +4,10 @@ import time
 
 from flask import Blueprint, current_app, jsonify, request
 
-from services.translation_openrouter import (
-    OpenRouterTranslationService,
+from services.translation_anthropic import (
+    DEFAULT_EFFORT,
+    DEFAULT_MODEL,
+    AnthropicTranslationService,
     TranslationServiceError,
     TranslationTimeoutError,
 )
@@ -26,31 +28,38 @@ def translate():
     if len(normalized) > max_chars:
         return jsonify({"error": f"Input exceeds max length ({max_chars})."}), 413
 
-    service = OpenRouterTranslationService(
-        api_key=str(current_app.config.get("OPENROUTER_API_KEY", "")),
-        model=str(current_app.config.get("OPENROUTER_MODEL", "openrouter/free")),
-        base_url=str(current_app.config.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")),
-        timeout_seconds=float(current_app.config.get("TRANSLATION_TIMEOUT_SECONDS", 20.0)),
-        max_retries=int(current_app.config.get("OPENROUTER_MAX_RETRIES", 1)),
-        retry_backoff_seconds=float(current_app.config.get("OPENROUTER_RETRY_BACKOFF_SECONDS", 1.0)),
+    service = AnthropicTranslationService(
+        api_key=str(current_app.config.get("ANTHROPIC_API_KEY", "")),
+        model=str(current_app.config.get("ANTHROPIC_MODEL", DEFAULT_MODEL)),
+        effort=str(current_app.config.get("TRANSLATION_EFFORT", DEFAULT_EFFORT)),
+        timeout_seconds=float(current_app.config.get("TRANSLATION_TIMEOUT_SECONDS", 120.0)),
+        max_retries=int(current_app.config.get("TRANSLATION_MAX_RETRIES", 1)),
     )
 
     started = time.monotonic()
     try:
         result = service.translate_to_english(normalized)
-    except TranslationTimeoutError as exc:
+    except TranslationTimeoutError:
         latency = int((time.monotonic() - started) * 1000)
         current_app.logger.warning("Translation timeout after %sms for %s chars", latency, len(normalized))
         return jsonify({"error": "Translation request timed out."}), 504
     except TranslationServiceError as exc:
         latency = int((time.monotonic() - started) * 1000)
-        current_app.logger.warning("Translation failed after %sms for %s chars: %s", latency, len(normalized), exc)
-        if current_app.debug or current_app.config.get("TESTING"):
-            return jsonify({"error": f"Translation failed: {exc}"}), 502
-        return jsonify({"error": "Translation failed."}), 502
+        current_app.logger.warning(
+            "Translation failed after %sms for %s chars: %s (cause: %r)",
+            latency,
+            len(normalized),
+            exc,
+            exc.__cause__,
+        )
+        # Service messages are written for the person using the app, so the
+        # reason is shown instead of a bare "failed".
+        return jsonify({"error": f"Translation failed: {exc}"}), 502
 
     latency = int((time.monotonic() - started) * 1000)
-    current_app.logger.info("Translation success in %sms for %s chars", latency, len(normalized))
+    current_app.logger.info(
+        "Translation success in %sms for %s chars via %s", latency, len(normalized), result.model
+    )
 
     return (
         jsonify(

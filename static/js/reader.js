@@ -59,6 +59,9 @@ import { createVoiceController } from "./reader/voice.js";
   let syncEnabled = true;
   let currentReaderMode = "read";
   let currentSpeed = 1.0;
+  // Rate the loaded audio was synthesized at. Playback rate only makes up the
+  // difference, so changing speed after reading never compounds with it.
+  let synthesizedRate = 1.0;
   let currentRenderedText = "";
 
   const SEEK_EPSILON_SECONDS = 0.02;
@@ -144,12 +147,16 @@ import { createVoiceController } from "./reader/voice.js";
     downloadBtn.textContent = `Download MP3 (${voiceLabel})`;
   }
 
+  function applyPlaybackRate() {
+    audio.playbackRate = currentSpeed / synthesizedRate;
+  }
+
   function setSpeed(value) {
     const clamped = Math.max(SPEED_MIN, Math.min(SPEED_MAX, value));
     const rounded = Math.round(clamped / SPEED_STEP) * SPEED_STEP;
     currentSpeed = Number(rounded.toFixed(1));
     speedLabel.textContent = `${currentSpeed.toFixed(1)}x`;
-    audio.playbackRate = currentSpeed;
+    applyPlaybackRate();
     if (speedDecreaseBtn) speedDecreaseBtn.disabled = currentSpeed <= SPEED_MIN;
     if (speedIncreaseBtn) speedIncreaseBtn.disabled = currentSpeed >= SPEED_MAX;
     writeLocal(SPEED_STORAGE_KEY, currentSpeed);
@@ -243,8 +250,10 @@ import { createVoiceController } from "./reader/voice.js";
       syncEnabled = Boolean(data.sync_supported);
       setDownloadState(data.audio_url, voiceController.getVoiceLabelById(requestVoiceMode, requestVoiceId));
 
+      const servedRate = Number(data.speaking_rate);
+      synthesizedRate = Number.isFinite(servedRate) && servedRate > 0 ? servedRate : 1.0;
       audio.src = data.audio_url;
-      audio.playbackRate = currentSpeed;
+      applyPlaybackRate();
       audio.currentTime = 0;
 
       if (requestVoiceMode === "high_quality") {
@@ -300,6 +309,8 @@ import { createVoiceController } from "./reader/voice.js";
       translationController.clear();
       audio.pause();
       audio.removeAttribute("src");
+      synthesizedRate = 1.0;
+      applyPlaybackRate();
     });
   }
 

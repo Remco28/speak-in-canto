@@ -24,7 +24,7 @@ class FakeDictionaryTTS:
         FakeDictionaryTTS.standard_calls += 1
         return type("Chunk", (), {"audio_content": b"STD", "timepoints": []})()
 
-    def synthesize_text(self, _text, _voice_name):
+    def synthesize_text(self, _text, _voice_name, _speaking_rate=1.0):
         FakeDictionaryTTS.high_quality_calls += 1
         return type("Chunk", (), {"audio_content": b"HQ", "timepoints": []})()
 

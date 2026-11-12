@@ -3,7 +3,7 @@
 ## 1. Overview
 A personal Cantonese TTS reader with Google Cloud TTS playback, character-level
 sync (Standard voices), local dictionary lookup, and optional English
-translation via OpenRouter. It runs as a desktop app on a laptop and can also
+translation via the Anthropic API. It runs as a desktop app on a laptop and can also
 run from source on a headless home server. There is no authentication, no
 database, and no cloud hosting.
 
@@ -16,7 +16,7 @@ database, and no cloud hosting.
 - **TTS Engine:** Google Cloud Text-to-Speech
   - Standard yue-HK voices with SSML marks + sync
   - Chirp3-HD yue-HK voices in high-quality mode (no SSML mark sync)
-- **Translation Engine:** OpenRouter (OpenAI-compatible `/chat/completions`)
+- **Translation Engine:** Anthropic API (Claude, via the `anthropic` Python SDK)
 - **Dictionary Engine:** Local dictionary ingestion + phrase-first lookup (CC-CEDICT + CC-Canto)
 
 ## 3. Data Storage
@@ -40,7 +40,7 @@ database, and no cloud hosting.
     - **Highlighting:** Wrap text in `<span>` tags with matching IDs. Display Jyutping as "ruby" text above the characters.
     - **Sync Player:** Sync `audio.currentTime` with timepoint data to highlight current character.
     - **Click-to-Seek:** Jump to the timestamp associated with a character span.
-    - **Playback Speed:** Client-side `playbackRate` adjustment (0.5x to 2.0x) to ensure zero additional API costs.
+    - **Playback Speed:** Audio is synthesized at the speed selected when Read is pressed (both voice modes). Later speed changes (0.5x to 2.0x) use client-side `playbackRate` relative to that synthesized speed, so they cost no extra API calls and never compound.
 
 ## 5. Dictionary Implementation (No-AI)
 - **Sources:** CC-CEDICT + CC-Canto local files.
@@ -84,12 +84,14 @@ database, and no cloud hosting.
   access. See `docs/DEPLOY_HOME_SERVER.md`.
 - **Google Credentials:** Either mounted key file path via
   `GOOGLE_APPLICATION_CREDENTIALS`, or inline JSON via `GCP_SERVICE_ACCOUNT_JSON`.
-- **Translation:** OpenRouter API key stored in environment (`OPENROUTER_API_KEY`).
+- **Translation:** Anthropic API key stored in environment (`ANTHROPIC_API_KEY`).
 
 ## 9. Translation Integration
 - **Route:** `POST /api/translate`.
 - **Purpose:** Translate reader input text to English for comprehension support.
-- **Flow:** Reader UI -> Flask translate route -> OpenRouter -> JSON translation response -> render below reader.
+- **Flow:** Reader UI -> Flask translate route -> Anthropic Messages API -> JSON translation response -> render below reader.
 - **Guardrails:** Input length cap + upstream timeout + controlled error responses.
-- **Default model:** `openrouter/free` (a router over free models); configurable
-  via `OPENROUTER_MODEL`, including Grok models via OpenRouter slugs.
+- **Default model:** `claude-sonnet-5-5` at `low` effort; configurable via
+  `ANTHROPIC_MODEL` and `TRANSLATION_EFFORT`. If the model's safety filter
+  declines a text, the API hands the request to another Claude model in the
+  same call (server-side fallback).

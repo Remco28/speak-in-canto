@@ -41,8 +41,8 @@ Edit `.env` and set:
 FLASK_ENV=production
 PORT=8734
 GOOGLE_APPLICATION_CREDENTIALS=/opt/canto-reader/secrets/gcp-sa.json
-OPENROUTER_API_KEY=<your-key>
-OPENROUTER_MODEL=openrouter/free
+ANTHROPIC_API_KEY=<your-key>
+ANTHROPIC_MODEL=claude-sonnet-5-5
 ```
 
 Copy your Google service-account JSON to

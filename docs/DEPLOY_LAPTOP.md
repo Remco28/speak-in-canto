@@ -26,7 +26,7 @@ The script:
 ## Configure secrets
 
 Edit `.env`:
-- `OPENROUTER_API_KEY` — your OpenRouter API key.
+- `ANTHROPIC_API_KEY` — your Anthropic API key (console.anthropic.com).
 - Google TTS credentials, one of:
   - `GOOGLE_APPLICATION_CREDENTIALS=secrets/gcp-sa.json` (copy the service-account
     JSON into `secrets/gcp-sa.json`), or
@@ -65,6 +65,6 @@ Re-run the installer to pull in dependency changes; your `.env` is preserved.
   installed (`gir1.2-webkit2-4.1` on 24.04+, `gir1.2-webkit2-4.0` on 22.04).
 - **TTS fails:** verify Google credentials in `.env` and that the service account
   has Text-to-Speech enabled.
-- **Translation fails:** verify `OPENROUTER_API_KEY`; a free account is limited to
-  a daily request count.
+- **Translation fails:** the app shows the reason. Usually `ANTHROPIC_API_KEY` is
+  missing or wrong, or the account has run out of credit.
 - **Port conflict:** change `PORT` in `.env` to another uncommon port.

@@ -40,7 +40,7 @@ class FakeTTS:
 class TTSServicesTests(unittest.TestCase):
     def test_high_quality_retries_by_splitting_when_sentence_too_long(self):
         class FakeHQTTS:
-            def synthesize_text(self, text, _voice_name):
+            def synthesize_text(self, text, _voice_name, _speaking_rate=1.0):
                 if len(text) > 50:
                     raise TTSServiceError("400 This request contains sentences that are too long.")
                 return type("Chunk", (), {"audio_content": b"A", "timepoints": []})()
@@ -52,9 +52,25 @@ class TTSServicesTests(unittest.TestCase):
         self.assertGreaterEqual(result["hq_total_calls"], 1)
         self.assertGreaterEqual(result["hq_split_retries"], 1)
 
+    def test_high_quality_passes_speaking_rate_to_every_call_including_splits(self):
+        rates = []
+
+        class FakeHQTTS:
+            def synthesize_text(self, text, _voice_name, speaking_rate=1.0):
+                rates.append(speaking_rate)
+                if len(text) > 50:
+                    raise TTSServiceError("400 This request contains sentences that are too long.")
+                return type("Chunk", (), {"audio_content": b"A", "timepoints": []})()
+
+        builder = SSMLBuilder()
+        tokens = builder.build_tokens("據" * 120)
+        _synthesize_high_quality(builder, FakeHQTTS(), tokens, "yue-HK-Chirp3-HD-Orus", speaking_rate=1.4)
+        self.assertGreater(len(rates), 1)
+        self.assertEqual(set(rates), {1.4})
+
     def test_high_quality_respects_split_depth_budget(self):
         class FakeAlwaysTooLong:
-            def synthesize_text(self, _text, _voice_name):
+            def synthesize_text(self, _text, _voice_name, _speaking_rate=1.0):
                 raise TTSServiceError("400 This request contains sentences that are too long.")
 
         builder = SSMLBuilder()
@@ -72,7 +88,7 @@ class TTSServicesTests(unittest.TestCase):
 
     def test_high_quality_respects_tts_call_budget(self):
         class FakeAlwaysTooLong:
-            def synthesize_text(self, _text, _voice_name):
+            def synthesize_text(self, _text, _voice_name, _speaking_rate=1.0):
                 raise TTSServiceError("400 This request contains sentences that are too long.")
 
         builder = SSMLBuilder()
@@ -257,7 +273,7 @@ class TTSServicesTests(unittest.TestCase):
 
     def test_high_quality_time_budget_zero_raises_controlled_error(self):
         class FakeHQTTS:
-            def synthesize_text(self, text, _voice_name):
+            def synthesize_text(self, text, _voice_name, _speaking_rate=1.0):
                 return type("Chunk", (), {"audio_content": b"A", "timepoints": []})()
 
         builder = SSMLBuilder()
@@ -277,7 +293,7 @@ class TTSServicesTests(unittest.TestCase):
             def __init__(self):
                 self.calls = 0
 
-            def synthesize_text(self, text, _voice_name):
+            def synthesize_text(self, text, _voice_name, _speaking_rate=1.0):
                 self.calls += 1
                 return type("Chunk", (), {"audio_content": b"A", "timepoints": []})()
 
@@ -318,7 +334,7 @@ class TTSServicesTests(unittest.TestCase):
 
     def test_length_error_variant_end_to_end_splits(self):
         class FakeHQTTS:
-            def synthesize_text(self, text, _voice_name):
+            def synthesize_text(self, text, _voice_name, _speaking_rate=1.0):
                 if len(text) > 50:
                     raise TTSServiceError("400 text is too long.")
                 return type("Chunk", (), {"audio_content": b"A", "timepoints": []})()
@@ -331,7 +347,7 @@ class TTSServicesTests(unittest.TestCase):
 
     def test_transient_error_never_triggers_split(self):
         class FakeAlwaysUnavailable:
-            def synthesize_text(self, _text, _voice_name):
+            def synthesize_text(self, _text, _voice_name, _speaking_rate=1.0):
                 raise TTSServiceError("503 Service Unavailable.")
 
         builder = SSMLBuilder()
@@ -352,7 +368,7 @@ class TTSServicesTests(unittest.TestCase):
             def __init__(self):
                 self.calls = 0
 
-            def synthesize_text(self, _text, _voice_name):
+            def synthesize_text(self, _text, _voice_name, _speaking_rate=1.0):
                 self.calls += 1
                 if self.calls == 1:
                     raise TTSServiceError("503 Service Unavailable.")
@@ -376,7 +392,7 @@ class TTSServicesTests(unittest.TestCase):
 
     def test_transient_retries_count_against_call_budget(self):
         class FakeAlwaysUnavailable:
-            def synthesize_text(self, _text, _voice_name):
+            def synthesize_text(self, _text, _voice_name, _speaking_rate=1.0):
                 raise TTSServiceError("503 Service Unavailable.")
 
         builder = SSMLBuilder()
