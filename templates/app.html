@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Canto Reader</title>
+    <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  </head>
+  <body data-state="composing">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark" lang="zh-HK">讀</span><span class="brand-name">Canto Reader</span></div>
+      <div class="topbar-actions" data-when="reading">
+        <button type="button" class="btn ghost" id="edit-btn" title="Edit passage (E)">
+          <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-pencil"/></svg>
+          <span>Edit passage</span>
+        </button>
+        <button type="button" class="btn ghost" id="new-btn" title="New passage (N)">
+          <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-file-plus"/></svg>
+          <span>New passage</span>
+        </button>
+      </div>
+      <div class="topbar-settings">
+        <div class="segmented" role="group" aria-label="Text size">
+          <button type="button" class="seg" data-size="s" title="Smaller text">A</button>
+          <button type="button" class="seg" data-size="m" title="Medium text">A</button>
+          <button type="button" class="seg" data-size="l" title="Larger text">A</button>
+        </div>
+        <button type="button" class="btn ghost icon-only" id="jyutping-toggle" aria-pressed="true" title="Hide Jyutping (J)">
+          <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-eye"/></svg>
+          <span class="visually-hidden">Jyutping</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="notice" id="notice" role="status" hidden>
+      <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-circle-alert"/></svg>
+      <span id="notice-text"></span>
+      <button type="button" class="btn ghost icon-only" id="notice-close" title="Dismiss">
+        <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-x"/></svg>
+        <span class="visually-hidden">Dismiss</span>
+      </button>
+    </div>
+
+    <main class="workspace">
+      <section class="composer" data-when="composing" aria-label="Passage">
+        <label class="composer-label" for="passage-input">Paste a passage</label>
+        <p class="composer-hint">A chat message, a news story, a recipe or a label. Traditional or simplified.</p>
+        <textarea id="passage-input" lang="zh-HK" spellcheck="false" placeholder="貼上要讀嘅文字…"></textarea>
+        <div class="composer-actions">
+          <span class="caption" id="char-count">0 / {{ "{:,}".format(max_input_chars) }}</span>
+          <span class="spacer"></span>
+          <button type="button" class="btn" id="cancel-edit-btn" hidden>Cancel</button>
+          <button type="button" class="btn primary" id="read-btn" title="Read (Ctrl+Enter)">
+            <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-book-open"/></svg>
+            <span>Read</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="reader" data-when="reading" aria-label="Reader">
+        <div class="passage-scroll" id="passage-scroll">
+          <div class="passage" id="passage" lang="zh-HK"></div>
+        </div>
+        <aside class="side">
+          <section class="panel word-panel" aria-labelledby="word-title">
+            <h2 class="panel-title" id="word-title">Word</h2>
+            <div id="word-body" class="word-body">
+              <p class="empty-hint">Click any word in the passage to see what it means.</p>
+            </div>
+          </section>
+          <section class="panel english-panel" aria-labelledby="english-title">
+            <div class="panel-head">
+              <h2 class="panel-title" id="english-title">English</h2>
+              <button type="button" class="btn small" id="translate-btn" title="Show English (T)">
+                <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-languages"/></svg>
+                <span>Show English</span>
+              </button>
+            </div>
+            <div id="english-body" class="english-body">
+              <p class="empty-hint">The English appears here, sentence by sentence.</p>
+            </div>
+          </section>
+        </aside>
+      </section>
+    </main>
+
+    <footer class="player" aria-label="Player">
+      <div class="transport">
+        <button type="button" class="btn ghost icon-only" id="prev-btn" title="Previous sentence (←)" disabled>
+          <svg class="icon icon-lg" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-skip-back"/></svg>
+          <span class="visually-hidden">Previous sentence</span>
+        </button>
+        <button type="button" class="btn primary round" id="play-btn" title="Play (Space)" disabled>
+          <svg class="icon icon-lg" aria-hidden="true"><use id="play-icon" href="{{ url_for('static', filename='icons/sprite.svg') }}#i-play"/></svg>
+          <span class="visually-hidden" id="play-label">Play</span>
+        </button>
+        <button type="button" class="btn ghost icon-only" id="next-btn" title="Next sentence (→)" disabled>
+          <svg class="icon icon-lg" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-skip-forward"/></svg>
+          <span class="visually-hidden">Next sentence</span>
+        </button>
+        <button type="button" class="btn ghost icon-only" id="replay-btn" title="Replay this sentence (R)" disabled>
+          <svg class="icon icon-lg" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-rotate-ccw"/></svg>
+          <span class="visually-hidden">Replay this sentence</span>
+        </button>
+      </div>
+
+      <div class="timeline">
+        <span class="time caption" id="time-now">0:00</span>
+        <input type="range" id="seek" min="0" max="1000" value="0" step="1" aria-label="Position" disabled>
+        <span class="time caption" id="time-total">0:00</span>
+      </div>
+
+      <div class="player-settings">
+        <div class="stepper" role="group" aria-label="Speed">
+          <button type="button" class="btn ghost icon-only" id="slower-btn" title="Slower ( [ )">
+            <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-minus"/></svg>
+            <span class="visually-hidden">Slower</span>
+          </button>
+          <span class="stepper-value" id="speed-value" aria-live="polite">1.0×</span>
+          <button type="button" class="btn ghost icon-only" id="faster-btn" title="Faster ( ] )">
+            <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-plus"/></svg>
+            <span class="visually-hidden">Faster</span>
+          </button>
+        </div>
+
+        <div class="voice-picker">
+          <button type="button" class="btn select" id="voice-btn" aria-haspopup="listbox" aria-expanded="false" title="Voice">
+            <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-volume-2"/></svg>
+            <span id="voice-label">Voice</span>
+            <svg class="icon chevron" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-chevron-down"/></svg>
+          </button>
+          <div class="menu voice-menu" id="voice-menu" role="listbox" aria-label="Voice" hidden></div>
+        </div>
+
+        <a class="btn ghost icon-only" id="download-btn" title="Download MP3" aria-disabled="true" tabindex="-1">
+          <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-download"/></svg>
+          <span class="visually-hidden">Download MP3</span>
+        </a>
+      </div>
+    </footer>
+
+    <audio id="audio" preload="auto"></audio>
+    <audio id="word-audio" preload="auto"></audio>
+
+    <script>
+      window.CANTO = {
+        maxInputChars: {{ max_input_chars|tojson }},
+        sprite: {{ url_for('static', filename='icons/sprite.svg')|tojson }},
+      };
+    </script>
+    <script type="module" src="{{ url_for('static', filename='js/app.js') }}"></script>
+  </body>
+</html>

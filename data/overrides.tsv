@@ -1,0 +1,4 @@
+# Words the Jyutping or word-splitting tools get wrong. Word<TAB>Jyutping.
+# Read by services/text_analysis.py; restart the app after editing.
+枝參	zi1 sam1
+參段	sam1 dyun6

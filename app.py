@@ -1,60 +1,88 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass, field
+from pathlib import Path
 
-from flask import Flask, jsonify, render_template
+from flask import Flask, render_template
 
-from routes_dictionary import dictionary_bp
-from routes_translate import translate_bp
-from routes_tts import tts_bp
+from routes_api import api
 from services.audio_policy import cleanup_audio_store_at_startup
+from services.google_voice import GoogleVoice
+from services.lexicon import LexiconStore
 from services.runtime_config import apply_runtime_config
-from services.tts_google import GoogleTTSWrapper
+from services.speech import PieceCache, SpeechService
+from services.text_analysis import Analyzer
+from services.translation_anthropic import AnthropicTranslationService
+
+ROOT = Path(__file__).resolve().parent
 
 
-def create_app() -> Flask:
-    app = Flask(__name__, instance_relative_config=True)
+@dataclass
+class Services:
+    analyzer: Analyzer
+    lexicon: LexiconStore
+    voice: GoogleVoice
+    speech: SpeechService
+    config: dict
+    speech_results: dict = field(default_factory=dict)
+    translations: dict = field(default_factory=dict)
+    meanings: dict = field(default_factory=dict)
 
-    secret_key = os.getenv("SECRET_KEY", "dev-secret-key")
-    app.config["SECRET_KEY"] = secret_key
-    apply_runtime_config(app.config)
-
-    app.register_blueprint(tts_bp)
-    app.register_blueprint(translate_bp)
-    app.register_blueprint(dictionary_bp)
-
-    @app.route("/")
-    def index():
-        return _render_reader(app)
-
-    @app.route("/reader")
-    def reader():
-        return _render_reader(app)
-
-    @app.route("/api/voices")
-    def voices():
-        return jsonify(GoogleTTSWrapper.get_voice_catalog())
-
-    def _render_reader(flask_app: Flask):
-        # Render instantly with the offline standard catalog; HQ voices load
-        # asynchronously via GET /api/voices so the page never blocks on Google.
-        voice_catalog = {
-            "standard": GoogleTTSWrapper.get_standard_voice_catalog(),
-            "high_quality": [],
-        }
-        return render_template(
-            "reader.html",
-            voice_catalog=voice_catalog,
-            max_input_chars=flask_app.config["MAX_INPUT_CHARS"],
-            max_translation_input_chars=flask_app.config["MAX_TRANSLATION_INPUT_CHARS"],
+    def translator(self) -> AnthropicTranslationService:
+        return AnthropicTranslationService(
+            api_key=str(self.config.get("ANTHROPIC_API_KEY", "")),
+            model=str(self.config.get("ANTHROPIC_MODEL", "")),
+            effort=str(self.config.get("TRANSLATION_EFFORT", "")),
+            timeout_seconds=float(self.config.get("TRANSLATION_TIMEOUT_SECONDS", 120.0)),
+            max_retries=int(self.config.get("TRANSLATION_MAX_RETRIES", 1)),
         )
 
-    @app.route("/healthz")
+
+def _path(value: str) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else ROOT / path
+
+
+def create_app(services: Services | None = None) -> Flask:
+    app = Flask(__name__, instance_path=str(ROOT / "instance"))
+    app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "dev-secret-key")
+    apply_runtime_config(app.config)
+
+    if services is None:
+        data = _path(app.config["DICTIONARY_DIR"])
+        cache = _path(app.config["CACHE_DIR"])
+        voice = GoogleVoice(timeout_seconds=float(app.config["TTS_TIMEOUT_SECONDS"]))
+        services = Services(
+            analyzer=Analyzer(
+                segmenter_words=data / "segmenter-words.txt",
+                overrides_path=ROOT / "data" / "overrides.tsv",
+                cache_dir=cache / "segmenter",
+            ),
+            lexicon=LexiconStore(
+                data / "cc-cedict.u8",
+                data / "cc-canto.u8",
+                data / "cc-cedict-canto-readings.u8",
+                data / "wordshk.csv",
+            ),
+            voice=voice,
+            speech=SpeechService(voice, PieceCache(cache / "speech", max_bytes=int(app.config["SPEECH_CACHE_BYTES"]))),
+            config=app.config,
+        )
+        services.lexicon.warm()
+    app.extensions["canto"] = services
+
+    app.register_blueprint(api)
+
+    @app.get("/")
+    def index():
+        return render_template("app.html", max_input_chars=app.config["MAX_INPUT_CHARS"])
+
+    @app.get("/healthz")
     def healthz():
         return {"status": "ok"}, 200
 
     cleanup_audio_store_at_startup(app)
-
     return app
 
 

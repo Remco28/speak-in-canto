@@ -53,3 +53,7 @@ temp/
 data/dictionaries/*.u8
 data/dictionaries/*.txt
 !data/dictionaries/README.md
+
+# Overhaul: dictionary data, caches
+data/dictionaries/*.csv
+instance/
