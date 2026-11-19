@@ -93,6 +93,12 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(data["traditional"], "叢")
         self.assertEqual(data["readings"][0]["senses"][0]["text"], "cluster")
 
+    def test_word_not_in_dictionary_lists_its_characters(self):
+        data = self.post("/api/word", {"text": "原丛", "start": 0, "end": 2}).get_json()
+        self.assertEqual(data["readings"], [])
+        self.assertEqual([p["written"] for p in data["parts"]], ["原", "丛"])
+        self.assertEqual(data["parts"][1]["senses"][0], "cluster")
+
     def test_word_span_errors(self):
         self.assertEqual(self.post("/api/word", {"text": PASSAGE, "start": 5, "end": 5}).status_code, 400)
         self.assertEqual(self.post("/api/word", {"text": PASSAGE, "start": "x", "end": 2}).status_code, 400)

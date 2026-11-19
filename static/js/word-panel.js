@@ -57,7 +57,14 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, onPlayF
       el("span", { class: "status-line" }, icon("loader-circle", "spin"), "Working it out…"),
     ));
 
-    if (!data.readings.length) {
+    if (!data.readings.length && data.parts?.length) {
+      parts.push(el("p", { class: "caption", text: "Not in the dictionary as one word. Its characters:" }));
+      parts.push(el("ul", { class: "word-parts" }, data.parts.map((part) => el("li", {},
+        el("span", { lang: "zh-HK", class: "part-hanzi", text: part.written }),
+        el("span", { class: "part-jyutping", text: part.jyutping }),
+        el("span", { text: part.senses.length ? part.senses.join("; ") : "not in the dictionary" }),
+      ))));
+    } else if (!data.readings.length) {
       parts.push(el("p", { class: "empty-hint", text: "Not in the dictionary." }));
     }
     data.readings.forEach((reading, index) => {

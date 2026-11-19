@@ -301,6 +301,10 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 .example-zh { font-size: var(--text-title); }
 .example-en { color: var(--ink-soft); }
 .word-others { margin-top: var(--space-4); }
+.word-parts { list-style: none; margin: var(--space-1) 0 0; padding: 0; }
+.word-parts li { display: grid; grid-template-columns: auto auto 1fr; gap: var(--space-2); align-items: baseline; margin: var(--space-1) 0; }
+.part-hanzi { font-size: var(--text-display); }
+.part-jyutping { font-weight: var(--weight-strong); color: var(--ink-soft); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1); }
 .chip {
   height: 28px; padding: 0 var(--space-2);

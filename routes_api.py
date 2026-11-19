@@ -200,6 +200,24 @@ def word():
         if readings:
             break
 
+    # A word the dictionaries don't list as one unit: explain its characters.
+    parts = []
+    if not readings and end - start > 1:
+        for i in range(start, end):
+            token = analysis.tokens[i]
+            if token.kind != "han":
+                continue
+            form_readings = []
+            for form in lookup_forms(token.analysis or token.text):
+                form_readings = readings_for(lexicon, form, token.jyutping)
+                if form_readings:
+                    break
+            parts.append({
+                "written": token.text,
+                "jyutping": token.jyutping,
+                "senses": [x.text for x in form_readings[0].senses[:3]] if form_readings else [],
+            })
+
     others = []
     for a, b in s.analyzer.other_words(analysis, lexicon, start, end):
         others.append({
@@ -234,6 +252,7 @@ def word():
             }
             for r in readings
         ],
+        "parts": parts,
         "others": others if len(others) > 1 else [],
     })
 
