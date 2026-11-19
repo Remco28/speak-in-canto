@@ -25,6 +25,12 @@ characters are large enough to learn from. (Review round 1, 2026-11-18.)
   panel's header. (Frank accepted 2026-11-18.)
 - The side panel gives the word all its height until the English is shown;
   then the word gets three fifths and the English two.
+- "English inline" (top bar, key I) puts each sentence on its own line with
+  its English directly beneath, in the interface font one size above the
+  Jyutping and in its colour, so the Chinese stays the main text. The side
+  panel is then the word alone, full height, and the English loads on Read.
+  The choice is remembered. (Asked for by the design reader three rounds
+  running; Frank approved 2026-11-18.)
 - The voice menu lists pinned voices, then clear voices (they follow each
   character), then natural voices. The default voice is Natural · Achernar,
   the one Frank used before the overhaul.

@@ -3,7 +3,10 @@
 
 import { el, icon, postJSON } from "./util.js";
 
-export function createEnglishPanel({ body, button, getPassage, onSentenceClick }) {
+// onState(state, data): "loading", "loaded" (with the data) or "error" (with
+// the message), so the reading view can show the English under sentences.
+export function createEnglishPanel({ body, button, getPassage, onSentenceClick, onState = () => {} }) {
+  let lastData = null;
   let items = [];
   let speaking = null;
   let selected = null;
@@ -15,6 +18,7 @@ export function createEnglishPanel({ body, button, getPassage, onSentenceClick }
     items = [];
     speaking = null;
     loadedFor = null;
+    lastData = null;
     button.disabled = false;
     button.hidden = false;
     selected = null;
@@ -32,17 +36,21 @@ export function createEnglishPanel({ body, button, getPassage, onSentenceClick }
     controller = new AbortController();
     button.disabled = true;
     body.replaceChildren(el("p", { class: "status-line" }, icon("loader-circle", "spin"), "Translating…"));
+    onState("loading");
     try {
       const data = await postJSON("/api/english", { text: passage.text }, { signal: controller.signal });
       if (getPassage()?.id !== passage.id) return;
       loadedFor = passage.id;
+      lastData = data;
       render(data);
       setShown(true);
+      onState("loaded", data);
       if (document.activeElement === button || document.activeElement === document.body) items.find(Boolean)?.focus();
     } catch (err) {
       if (err.name === "AbortError") return;
       body.replaceChildren(el("p", { class: "error-line", text: err.message }));
       button.disabled = false;
+      onState("error", err.message);
     }
   }
 
@@ -114,5 +122,10 @@ export function createEnglishPanel({ body, button, getPassage, onSentenceClick }
 
   button.addEventListener("click", toggle);
 
-  return { reset, load, toggle, setSpeaking, setSelected, get loaded() { return loadedFor !== null; } };
+  return {
+    reset, load, toggle, setSpeaking, setSelected,
+    get loaded() { return loadedFor !== null; },
+    get data() { return lastData; },
+    get modelName() { return lastData ? modelName(lastData.model) : ""; },
+  };
 }

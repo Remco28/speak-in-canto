@@ -12,7 +12,8 @@ traditional or simplified characters, and:
 - **Click any word.** The word panel gives its reading here, what it means in
   this sentence, dictionary senses with examples, and audio. You can switch to
   another word containing the same character.
-- **Read the English** sentence by sentence, matched to the Chinese. Click a
+- **Read the English** sentence by sentence, matched to the Chinese: in the
+  side panel, or directly under each sentence ("English inline"). Click a
   line to hear its sentence.
 - **Control playback.** Previous, next or replay a sentence; change the speed;
   download the MP3.
@@ -33,6 +34,7 @@ server for use over the LAN. There is no account, database or cloud hosting.
 | P | Play from the selected word (clear voices), or its sentence (natural voices) |
 | J | Show / hide Jyutping |
 | T | Show or hide the English |
+| I | English under each sentence, or in the side panel |
 | E / N | Edit the passage / start a new one |
 | Esc | Close the menu, or clear the selected word |
 

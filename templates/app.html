@@ -26,6 +26,10 @@
           <button type="button" class="seg" data-size="m" title="Medium text" aria-label="Medium text">A</button>
           <button type="button" class="seg" data-size="l" title="Large text" aria-label="Large text">A</button>
         </div>
+        <button type="button" class="btn ghost" id="english-inline-toggle" aria-pressed="false" title="Show the English under each sentence (I)">
+          <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-languages"/></svg>
+          <span>English inline</span>
+        </button>
         <button type="button" class="btn ghost" id="jyutping-toggle" aria-pressed="true" title="Hide Jyutping (J)">
           <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-eye"/></svg>
           <span>Jyutping</span>

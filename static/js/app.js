@@ -39,6 +39,7 @@ const view = createPassageView({
   container: $("passage"),
   scroller: $("passage-scroll"),
   onWordClick: (index, token) => selectWord(index, token),
+  onEnglishClick: (index) => player.playSentence(index, { only: true }),
   onFollowChange: (show, direction) => {
     $("follow-btn").hidden = !show;
     if (direction) $("follow-btn").dataset.direction = direction;
@@ -62,7 +63,29 @@ const english = createEnglishPanel({
   button: $("translate-btn"),
   getPassage: () => passage,
   onSentenceClick: (index) => player.playSentence(index, { only: true }),
+  onState: (state, detail) => {
+    if (state === "loading") view.setEnglish([], { status: "Translating…" });
+    else if (state === "error") view.setEnglish([], { status: detail });
+    else if (state === "loaded") view.setEnglish(detail.sentences, { credit: `English by ${english.modelName}` });
+  },
 });
+
+// -- English under each sentence -----------------------------------------------
+
+function englishInline() {
+  return document.body.dataset.english === "inline";
+}
+
+function setEnglishInline(on) {
+  document.body.dataset.english = on ? "inline" : "side";
+  const toggle = $("english-inline-toggle");
+  toggle.setAttribute("aria-pressed", String(on));
+  toggle.title = on ? "Show the English in the side panel (I)" : "Show the English under each sentence (I)";
+  view.setInterlinear(on);
+  store.set("englishInline", on);
+  if (on && passage && !english.loaded) english.load();
+}
+$("english-inline-toggle").addEventListener("click", () => setEnglishInline(!englishInline()));
 
 const player = createPlayer({
   audio: $("audio"),
@@ -166,6 +189,7 @@ async function read() {
   $("passage").setAttribute("lang", passage.script === "simplified" ? "zh-CN" : "zh-HK");
   $("passage-scroll").focus({ preventScroll: true });
   loadSpeech({ autoplay: true });
+  if (englishInline()) english.load();
 }
 
 async function loadSpeech({ autoplay = false, resumeSentence = false } = {}) {
@@ -302,7 +326,8 @@ document.addEventListener("keydown", (event) => {
     "[": () => player.slower(),
     "]": () => player.faster(),
     j: () => $("jyutping-toggle").click(),
-    t: () => english.toggle(),
+    t: () => (englishInline() ? $("passage").classList.toggle("hide-english") : english.toggle()),
+    i: () => $("english-inline-toggle").click(),
     w: () => wordPanel.speakCurrent(),
     p: () => { const c = wordPanel.current; if (c) player.playFromToken(c.start, { sentenceOnly: player.sync !== "character" }); },
     e: () => $("edit-btn").click(),
@@ -321,6 +346,7 @@ document.addEventListener("keydown", (event) => {
   input.value = store.get("draft", "");
   updateCount();
   setJyutping(store.get("showJyutping", true));
+  setEnglishInline(store.get("englishInline", false));
   await voices.load();
   try {
     const status = await getJSON("/api/status");

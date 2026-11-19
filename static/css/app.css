@@ -181,7 +181,9 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 .seg:hover { background: var(--canvas); }
 .seg[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 
-#jyutping-toggle[aria-pressed="false"] { color: var(--muted); }
+/* On/off toggles in the top bar: accent when on, muted when off. */
+#jyutping-toggle[aria-pressed="true"], #english-inline-toggle[aria-pressed="true"] { color: var(--accent); }
+#jyutping-toggle[aria-pressed="false"], #english-inline-toggle[aria-pressed="false"] { color: var(--muted); }
 
 /* Notice strip */
 .notice {
@@ -271,6 +273,26 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 .cell.picked { box-shadow: inset 0 0 0 2px var(--select-ring); }
 
 .passage.hide-jyutping .syl { display: none; }
+
+/* English under each sentence. Each sentence starts on its own line and its
+   English follows directly beneath, in the interface font, a size above the
+   Jyutping and in its colour, so the Chinese stays the main text. */
+.en-line, .en-status { display: none; }
+.passage.interlinear .sentence { display: block; }
+.passage.interlinear .en-line {
+  display: block; max-width: 40em;
+  margin: 0 calc(var(--hanzi-size) * 0.22) var(--space-4); padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-small);
+  font-family: var(--font-ui); font-size: calc(var(--jyutping-size) + 2px); line-height: 1.5;
+  color: var(--ink-soft); cursor: pointer;
+}
+.passage.interlinear .en-line:hover { background: var(--canvas); }
+.passage.interlinear .sentence.speaking .en-line { background: var(--sentence-tint); box-shadow: inset 3px 0 0 var(--accent); }
+.passage.interlinear[data-sync="character"] .sentence.speaking .en-line { background: var(--sentence-hint); }
+.passage.interlinear .en-status { display: block; margin: 0 0 var(--space-3); }
+.passage.interlinear.hide-english .en-line { display: none; }
+body[data-english="inline"] .english-panel { display: none; }
+body[data-english="inline"] .side { grid-template-rows: minmax(0, 1fr); }
 
 .script-tag { max-width: calc(var(--hanzi-size) * 26); margin: 0 auto var(--space-3); }
 .follow-btn[data-direction="up"] .icon { transform: rotate(180deg); }

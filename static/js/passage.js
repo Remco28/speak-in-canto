@@ -3,7 +3,7 @@
 
 import { el } from "./util.js";
 
-export function createPassageView({ container, scroller, onWordClick, onFollowChange = () => {} }) {
+export function createPassageView({ container, scroller, onWordClick, onFollowChange = () => {}, onEnglishClick = () => {} }) {
   // onFollowChange(showButton, direction): whether to offer "Back to the
   // spoken line", and whether that line is "up" or "down" from the view.
   let analysis = null;
@@ -235,6 +235,30 @@ export function createPassageView({ container, scroller, onWordClick, onFollowCh
     container.querySelectorAll(".picked").forEach((c) => c.classList.remove("picked"));
   }
 
+  // English under each sentence: one line after the sentence's last piece.
+  let englishLines = [];
+  function setEnglish(lines, { status = "", credit = "" } = {}) {
+    container.querySelectorAll(".en-line, .en-status").forEach((n) => n.remove());
+    englishLines = [];
+    if (status) {
+      container.prepend(el("p", { class: "en-status caption", text: status }));
+      return;
+    }
+    (lines || []).forEach((english, index) => {
+      const pieces = sentences[index];
+      if (!english || !pieces?.length) return;
+      const line = el("span", { class: "en-line", lang: "en", "data-s": index, title: "Play this sentence", text: english });
+      line.addEventListener("click", () => onEnglishClick(index));
+      pieces[pieces.length - 1].appendChild(line);
+      englishLines[index] = line;
+    });
+    if (credit) container.appendChild(el("p", { class: "en-status caption", text: credit }));
+  }
+
+  function setInterlinear(on) {
+    container.classList.toggle("interlinear", on);
+  }
+
   function setJyutpingVisible(visible) {
     container.classList.toggle("hide-jyutping", !visible);
   }
@@ -246,6 +270,8 @@ export function createPassageView({ container, scroller, onWordClick, onFollowCh
     selectRange,
     clearSelection,
     setJyutpingVisible,
+    setEnglish,
+    setInterlinear,
     resumeFollow,
     sentenceOfToken: (token) => analysis?.tokens[token]?.s ?? null,
     get analysis() { return analysis; },
