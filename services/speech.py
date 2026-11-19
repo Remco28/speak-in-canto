@@ -354,7 +354,13 @@ def refine_with_tokens(
     starts = [first.get(i, ranges[i][0]) for i in range(len(ranges))]
     refined = []
     for i, start in enumerate(starts):
-        end = starts[i + 1] if i + 1 < len(starts) else total
-        end = max(end, start)
+        if ranges[i][0] == ranges[i][1]:
+            # Nothing was spoken in this sentence (an emoji on its own line):
+            # it keeps a zero-length range so it is never highlighted or
+            # landed on.
+            refined.append((round(start, 3), round(start, 3)))
+            continue
+        nxt = next((starts[k] for k in range(i + 1, len(starts)) if ranges[k][0] != ranges[k][1]), total)
+        end = max(nxt, start)
         refined.append((round(start, 3), round(end, 3)))
     return refined

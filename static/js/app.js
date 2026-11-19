@@ -210,6 +210,9 @@ $("download-btn").addEventListener("click", async (event) => {
   event.preventDefault();
   const link = $("download-btn");
   link.setAttribute("aria-disabled", "true");
+  link.setAttribute("aria-busy", "true");
+  link.querySelector("use").setAttribute("href", `${window.CANTO.sprite}#i-loader-circle`);
+  link.querySelector("svg").classList.add("spin");
   try {
     const speech = await requestSpeech(player.speed);
     const save = document.createElement("a");
@@ -222,6 +225,9 @@ $("download-btn").addEventListener("click", async (event) => {
     notify(err.message);
   } finally {
     link.removeAttribute("aria-disabled");
+    link.removeAttribute("aria-busy");
+    link.querySelector("use").setAttribute("href", `${window.CANTO.sprite}#i-download`);
+    link.querySelector("svg").classList.remove("spin");
   }
 });
 

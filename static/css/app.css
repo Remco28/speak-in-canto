@@ -291,6 +291,7 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 .panel + .panel { border-top: 1px solid var(--border); }
 .english-panel:not(.loaded) { overflow: visible; }
 .side:has(.english-panel.loaded) { grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+.english-panel .panel-head { position: sticky; top: calc(-1 * var(--space-4)); z-index: 1; margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) var(--space-2); padding: var(--space-4) var(--space-4) var(--space-2); background: var(--surface); }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
 .panel-title {
   margin: 0 0 var(--space-2); font-size: var(--text-caption); font-weight: var(--weight-strong);

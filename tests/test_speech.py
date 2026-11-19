@@ -68,6 +68,12 @@ class SpeechTests(unittest.TestCase):
         self.assertAlmostEqual(times[first_of_second], 0.5 + 0.1)
         self.assertEqual(result.sentence_times[1][0], 0.6)
 
+    def test_a_silent_line_gets_a_zero_length_range_with_clear_voices(self):
+        analysis = self.analyzer.analyze("好呀！\n👍\n聽日見！")
+        result = self.service.speak(analysis, "yue-HK-Standard-A", "clear", 1.0)
+        start, end = result.sentence_times[1]
+        self.assertEqual(start, end)
+
     def test_pieces_are_cached(self):
         analysis = self.analyzer.analyze("你好。")
         self.service.speak(analysis, "yue-HK-Standard-A", "clear", 1.0)
