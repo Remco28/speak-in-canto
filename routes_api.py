@@ -193,7 +193,7 @@ def word():
         return error(str(exc), 503)
 
     traditional = analysis.word_text(start, end, analysis_form=True)
-    jyutping = analysis.word_jyutping(start, end)
+    jyutping = _span_jyutping(analysis, lexicon, start, end)
     readings = []
     for form in lookup_forms(traditional):
         readings = readings_for(lexicon, form, jyutping)
@@ -247,6 +247,7 @@ def word():
         "start": start,
         "end": end,
         "anchor": anchor,
+        "anchor_char": analysis.tokens[anchor].text,
         "written": analysis.word_text(start, end, analysis_form=False),
         "traditional": traditional,
         "jyutping": jyutping,
@@ -349,7 +350,7 @@ def word_speak():
 
     written = analysis.word_text(start, end, analysis_form=False)
     traditional = analysis.word_text(start, end, analysis_form=True)
-    jyutping = analysis.word_jyutping(start, end)
+    jyutping = _span_jyutping(analysis, s.lexicon.peek(), start, end)
     store = _store()
     key = hashlib.sha256(f"word2|{voice.id}|{traditional}|{jyutping}".encode()).hexdigest()[:32]
     cached = store.get_audio_by_key(key, prefix="word")
@@ -396,6 +397,20 @@ def _other_forms(lexicon, written: str, traditional: str) -> list[dict]:
         if useful:
             forms.append({"form": form, "jyutping": useful[0].jyutping, "senses": [x.text for x in useful[0].senses[:3]]})
     return forms[:4]
+
+
+def _span_jyutping(analysis: Analysis, lexicon, start: int, end: int) -> str:
+    """The passage's reading for a word of the passage; for a span that
+    straddles the passage's word boundaries (會長 in 我｜會｜長高), the
+    dictionary's own reading of that word."""
+    boundaries = {w.start for w in analysis.words} | {w.end for w in analysis.words}
+    reading = analysis.word_jyutping(start, end)
+    if lexicon is not None and not (start in boundaries and end in boundaries):
+        for form in lookup_forms(analysis.word_text(start, end, analysis_form=True)):
+            found = [r for r in readings_for(lexicon, form) if r.jyutping]
+            if found:
+                return found[0].jyutping
+    return reading
 
 
 def _per_character_forms(lexicon, written: str) -> set[str]:

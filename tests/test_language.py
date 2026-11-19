@@ -58,6 +58,11 @@ class TokenizeTests(unittest.TestCase):
         self.assertEqual(number_jyutping("10,000"), "jat1 maan6")
         self.assertEqual(number_jyutping("25000"), "ji6 maan6 ng5 cin1")
         self.assertEqual(number_jyutping("2026", year=True), "ji6 ling4 ji6 luk6")
+        self.assertEqual(number_jyutping("1/2"), "ji6 fan6 zi1 jat1")
+        self.assertEqual(number_jyutping("30%"), "baak3 fan6 zi1 saam1 sap6")
+        self.assertEqual(number_jyutping("3:30"), "saam1 dim2 saam1 sap6 fan1")
+        self.assertEqual(number_jyutping("180°C"), "jat1 baak3 baat3 sap6 dou6")
+        self.assertEqual(number_jyutping("-5°C"), "fu6 ng5 dou6")
 
 
     def test_offsets_point_into_the_text(self):
@@ -125,6 +130,15 @@ class AnalyzerTests(unittest.TestCase):
     def test_context_readings_across_words(self):
         self.assertIn("gaau3", self.jyutping("我瞓咗覺"))
         self.assertTrue(self.jyutping("最後一行").endswith("hong4"))
+
+    def test_an_ellipsis_inside_a_sentence_does_not_end_it(self):
+        analysis = self.analyzer.analyze("等我…就嚟到。")
+        self.assertEqual(len(analysis.sentences), 1)
+
+    def test_spoken_readings_beat_literary_ones(self):
+        from services.text_analysis import _colloquial_pair
+        self.assertTrue(_colloquial_pair("haang4 lou6", "hang4 lou6"))
+        self.assertFalse(_colloquial_pair("haang4 lou6", "hong4 lou6"))
 
     def test_titles_do_not_end_sentences(self):
         analysis = self.analyzer.analyze("Dr. Lee 到咗。")

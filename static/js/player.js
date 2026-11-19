@@ -230,14 +230,16 @@ export function createPlayer({ audio, ui, onPosition, onStateChange, onNavigate 
     onNavigate();
     const index = currentSentence();
     const s = sentenceTimes[index];
-    seekTo(s.start + 0.001, { until: s.end });
+    // Stop a hair before the boundary, so the highlight and the next R
+    // still belong to this sentence.
+    seekTo(s.start + 0.001, { until: Math.max(s.start, s.end - 0.06) });
   }
 
   // only: stop at the end of the sentence (a sentence-specific action).
   function playSentence(index, { andPlay = true, only = false } = {}) {
     const s = sentenceTimes[index];
     onNavigate();
-    if (s) seekTo(s.start + 0.001, { andPlay, until: only ? s.end : null });
+    if (s) seekTo(s.start + 0.001, { andPlay, until: only ? Math.max(s.start, s.end - 0.06) : null });
   }
 
   // From this character to the end, using character times within its own

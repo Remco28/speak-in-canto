@@ -22,7 +22,9 @@ TRANSLATE_SYSTEM = (
     "English rendering per number, in the same order, so the reader can match them "
     "line by line. Convey colloquial Hong Kong Cantonese, slang and sentence-final "
     "particles by their meaning and tone rather than word for word. Leave text that is "
-    "already English as it is. If a numbered item has nothing to translate (an emoji, "
+    "already English as it is. 佢 and 佢哋 have no gender: use the person's name, or "
+    "\"they\", unless the passage makes the gender clear. If a numbered item has "
+    "nothing to translate (an emoji, "
     "a name on its own, punctuation), return it unchanged. No notes or romanization.\n"
     "If the JSON has a translate_only list, return only those numbers; the rest are context."
 )

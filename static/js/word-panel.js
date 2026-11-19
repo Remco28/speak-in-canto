@@ -121,7 +121,7 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
 
     if (data.others.length) {
       parts.push(el("div", { class: "word-others" },
-        el("span", { class: "caption", text: "Words with this character" }),
+        el("span", { class: "caption", text: `Other words with ${data.anchor_char || "this character"}` }),
         el("div", { class: "chips" }, data.others.map((other) => el("button", {
           type: "button", class: "chip", "aria-pressed": other.start === data.start && other.end === data.end ? "true" : "false",
           onclick: () => { onPickRange(other.start, other.end); show(other.start, other.end, { anchor: data.anchor }); },

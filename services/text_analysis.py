@@ -33,7 +33,8 @@ from services.lexicon import Lexicon, fix_syllable
 
 jieba.setLogLevel(logging.ERROR)
 
-SENTENCE_END = set("。！？!?…；;")
+SENTENCE_END = set("。！？!?；;")
+ELLIPSIS = set("…⋯")
 CLOSERS = set("」』）)】》〉\"'”’］]")
 SKIN_TONES = range(0x1F3FB, 0x1F400)
 JOINERS = {"‍", "️", "︎"}
@@ -46,8 +47,33 @@ def number_jyutping(text: str, before_measure: bool = False, year: bool = False)
     """Cantonese reading of a written number: 25 -> ji6 sap6 ng5,
     10,000 -> jat1 maan6, 2.5 -> ji6 dim2 ng5. A lone 2 counting things
     (2個) is loeng5; a year (2026年) is read digit by digit."""
-    digits = text.translate(str.maketrans("０１２３４５６７８９．", "0123456789."))
+    digits = text.translate(str.maketrans("０１２３４５６７８９．：－％", "0123456789.:-%"))
     digits = digits.replace(",", "")
+    # Notation: 1/2 -> ji6 fan6 zi1 jat1, 30% -> baak3 fan6 zi1 saam1 sap6,
+    # 3:30 -> saam1 dim2 saam1 sap6 fan1, 15-20 -> ... dou3 ..., 180°C -> ... dou6,
+    # HK$29.90 -> ... man1 (dollars, read as written), -5 -> fu6 ng5.
+    m = re.fullmatch(r"(\d+)/(\d+)", digits)
+    if m:
+        return f"{number_jyutping(m.group(2))} fan6 zi1 {number_jyutping(m.group(1))}"
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)%", digits)
+    if m:
+        return f"baak3 fan6 zi1 {number_jyutping(m.group(1))}"
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", digits)
+    if m:
+        minutes = int(m.group(2))
+        return f"{number_jyutping(str(int(m.group(1))))} dim2" + (f" {number_jyutping(str(minutes))} fan1" if minutes else "")
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)[-–](\d+(?:\.\d+)?)", digits)
+    if m:
+        return f"{number_jyutping(m.group(1))} dou3 {number_jyutping(m.group(2), before_measure)}"
+    m = re.fullmatch(r"([-−+]?)(\d+(?:\.\d+)?)\s*(?:°C|°F|℃|℉|°)", digits)
+    if m:
+        return ("fu6 " if m.group(1) in "-−" and m.group(1) else "") + f"{number_jyutping(m.group(2))} dou6"
+    m = re.fullmatch(r"(?:HK|US|NT)?\$(\d+(?:\.\d+)?)", digits)
+    if m:
+        return number_jyutping(m.group(1))
+    m = re.fullmatch(r"[-−](\d+(?:\.\d+)?)", digits)
+    if m:
+        return f"fu6 {number_jyutping(m.group(1))}"
     if not re.fullmatch(r"\d+(?:\.\d+)?", digits):
         return ""
     whole, _, frac = digits.partition(".")
@@ -287,9 +313,6 @@ class Analyzer:
         chars = list(text)
         for token in strong:
             chars[token.start] = direct[token.start]
-        if script == "simplified":
-            for token in guarded:
-                chars[token.start] = direct[token.start]
         # Choose each converted (or guard) character by the dictionary word it
         # makes with its neighbours: 頭发 -> 頭髮 (not 頭發), 食晒 stays, 这里
         # -> 這裏. Ties keep OpenCC's answer for simplified text and the
@@ -304,11 +327,14 @@ class Analyzer:
                         if len(window) == min(4, len(text) - start):
                             options.append(window[i - start])
                 options = list(dict.fromkeys(o for o in options if o))
-                if token in guarded and script in ("traditional", "mixed", "unclear"):
-                    prefer = text[i]
-                else:
-                    prefer = direct[i]
+                # Guard characters keep the pasted form unless another makes a
+                # longer dictionary word (这里 -> 這裏, 吓死 -> 嚇死, but 食晒
+                # stays 晒 even in simplified text).
+                prefer = text[i] if token in guarded else direct[i]
                 chars[i] = max(options, key=lambda c: (_word_cover(lexicon, chars, i, c), c == prefer))
+        elif script == "simplified":
+            for token in guarded:
+                chars[token.start] = direct[token.start]
         if script == "unclear":
             script = "simplified" if any(chars[t.start] != t.text for t in guarded) else "traditional"
         changed = 0
@@ -320,7 +346,7 @@ class Analyzer:
         words = self._segment(tokens)
         self._read_words(tokens, words)
         for k, token in enumerate(tokens):
-            if token.kind == "num":
+            if token.kind == "num" or (token.kind == "latin" and re.match(r"^(?:(?:HK|US|NT)?\$|[-−+])?\d", token.text)):
                 following = tokens[k + 1].analysis if k + 1 < len(tokens) and tokens[k + 1].kind == "han" else ""
                 is_year = following == "年" and len(token.text) == 4
                 counting = bool(following) and following in CLASSIFIERS | set("分秒年週周歲岁位隻蚊元粒")
@@ -372,7 +398,7 @@ class Analyzer:
                         votes.setdefault(entry.jyutping, set()).add(entry.source)
                 if votes:
                     break
-            if not votes or current in votes:
+            if not votes or current in votes or any(_colloquial_pair(current, r) for r in votes):
                 continue
             # Trust a dictionary reading over ToJyutping's when words.hk or the
             # CC-CEDICT readings give it, or two dictionaries agree. CC-Canto
@@ -434,7 +460,11 @@ class Analyzer:
         def rank(span: tuple[int, int]) -> tuple:
             a, b = span
             fits = a in boundaries and b in boundaries
-            return (span != selected, not fits, -(b - a), a)
+            inside = selected[0] <= a and b <= selected[1]
+            # The selected word, then words that fit the sentence or sit inside
+            # the selected word (飲 in 飲茶), then words that straddle a word
+            # boundary (去飲 in 去｜飲茶) last.
+            return (span != selected, not (fits or inside), -(b - a), a)
 
         spans.sort(key=rank)
         return spans[:limit]
@@ -508,6 +538,27 @@ def _merge_numerals(pieces: list[str], after_number: bool = False) -> list[str]:
     if after_number and out and len(out[0]) > 1 and out[0][0] in CLASSIFIERS:
         out[:1] = [out[0][0], out[0][1:]]
     return out
+
+
+_LITERARY = (("aang", "ang"), ("aak", "ak"), ("eng", "ing"), ("ek", "ik"), ("e", "i"))
+
+
+def _colloquial_pair(spoken: str, written: str) -> bool:
+    """True if two readings differ only by Cantonese's colloquial/literary
+    alternation (行 haang4/hang4, 聽 teng1/ting1). ToJyutping gives the
+    spoken one; older dictionaries often the literary one. Keep the spoken."""
+    a, b = spoken.split(), written.split()
+    if len(a) != len(b) or a == b:
+        return False
+    for x, y in zip(a, b):
+        if x == y:
+            continue
+        xs, ys = x.rstrip("0123456789"), y.rstrip("0123456789")
+        if x[len(xs):] != y[len(ys):]:
+            return False
+        if not any(xs.endswith(col) and ys == xs[: -len(col)] + lit for col, lit in _LITERARY):
+            return False
+    return True
 
 
 def _word_cover(lexicon: Lexicon, chars: list[str], i: int, candidate: str) -> int:
@@ -590,7 +641,7 @@ _INNER_DIGIT = set(".,:．：-–/")
 _INNER_LETTER = set(".'’-")
 # Currency written before a number: HK$29.90, US$5, $3.
 _CURRENCY_PREFIX = ("HK$", "US$", "NT$", "RMB", "$", "￥", "¥", "£", "€")
-TITLES = {"Mr.", "Mrs.", "Ms.", "Dr.", "Prof.", "St.", "Mt.", "No.", "vs.", "e.g.", "i.e.", "etc."}
+TITLES = {"Mr.", "Mrs.", "Ms.", "Dr.", "Prof.", "St.", "Mt.", "No.", "vs.", "e.g.", "i.e.", "etc.", "U.S.", "U.K.", "Jr.", "Sr."}
 # Units that belong to the number before them.
 _UNIT_SUFFIX = ("°C", "°F", "℃", "℉", "°", "%", "％")
 REGIONAL = range(0x1F1E6, 0x1F200)
@@ -688,6 +739,10 @@ def _ends_sentence(tokens: list[Token], i: int) -> bool:
         return False
     if token.text in SENTENCE_END:
         return True
+    if token.text in ELLIPSIS:
+        # 等我…就嚟到 is one sentence; an ellipsis at the end of a line ends it.
+        nxt = next((t for t in tokens[i + 1:] if t.text not in ELLIPSIS), None)
+        return nxt is None or nxt.kind in ("newline", "space")
     # A plain "." ends a sentence in chat text (我去啦.你呢) unless it sits
     # between Latin letters or digits, which the tokenizer has already kept
     # inside the word.
