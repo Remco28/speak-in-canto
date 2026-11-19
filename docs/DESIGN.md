@@ -21,8 +21,13 @@ characters are large enough to learn from. (Review round 1, 2026-11-18.)
 - Smallest supported window: 960 x 640 (the desktop window can't be made
   smaller). The laptop app opens at 1100 x 800. Phones are not supported.
 - One click on a word always selects it and shows it in the side panel. There
-  is no separate dictionary mode. "Play from here" lives in the word panel.
-  (Frank accepted 2026-11-18.)
+  is no separate dictionary mode. Playing from the word lives in the word
+  panel's header. (Frank accepted 2026-11-18.)
+- The side panel gives the word all its height until the English is shown;
+  then the word gets three fifths and the English two.
+- The voice menu lists pinned voices, then clear voices (they follow each
+  character), then natural voices. The default voice is Natural · Achernar,
+  the one Frank used before the overhaul.
 
 ## Words used in the interface
 
@@ -35,6 +40,8 @@ characters are large enough to learn from. (Review round 1, 2026-11-18.)
 | A tapped unit | word | term, phrase, token |
 | Natural-sounding voices (Chirp 3 HD) | Natural voices | High Quality, HD, Chirp |
 | Voices that follow each character (Standard) | Clear voices | Standard, Synced |
+| The voice button | "Clear · A", "Natural · Achernar" | the bare voice name |
+| Playing from the selected word | "Play from this word" (clear), "Play this sentence" (natural) | "Play from here" |
 
 ## Look and feel
 
@@ -49,9 +56,18 @@ characters are large enough to learn from. (Review round 1, 2026-11-18.)
 
 ## The reading view
 
-- Each word is drawn as its Jyutping syllables over its characters, with a
-  small gap between words, so word boundaries are visible and a word's
-  characters stay together. Punctuation stays with the word before it.
+- Each character is a cell with its own syllable directly above it, so a
+  syllable never sits over the wrong character. Cells of one word sit close;
+  words are separated by a gap about three times wider, so word boundaries
+  show in both rows. (Round 2 review, 2026-11-18: centring a word's Jyutping
+  as one block put syllables over the wrong characters.)
+- Closing punctuation stays with the word before it and opening punctuation
+  with the word after it, so no line starts with 。 or ends with 「.
+- Hiding Jyutping collapses its row: the passage becomes normal type.
+- The reading column is about 26 characters wide at every text size.
+- Follow-along keeps the spoken line in view until the reader scrolls away;
+  then it stays put and shows "Back to the spoken line". Any play or
+  navigation resumes following.
 - Hong Kong fonts centre full-width punctuation (，。) in the character box;
   the gap that leaves is correct, not a spacing bug.
 
@@ -59,7 +75,7 @@ characters are large enough to learn from. (Review round 1, 2026-11-18.)
 
 - The character being spoken (clear voices): accent-soft fill with an accent
   underline, and its syllable in bold accent.
-- The sentence being spoken: a tint behind the sentence. With natural voices
-  this is the only highlight, so it is stronger; with clear voices it is a
-  faint hint.
+- The sentence being spoken: with natural voices (the only highlight) a tint
+  plus a 2 px accent underline, which passes 3:1; with clear voices a faint
+  hint only.
 - The selected word: an accent outline, distinct from the spoken character.

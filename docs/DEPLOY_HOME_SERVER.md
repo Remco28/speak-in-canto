@@ -63,7 +63,10 @@ the service.
 ## 5. systemd unit
 
 Copy the example unit and adjust `User`, `WorkingDirectory`, and
-`EnvironmentFile` if your paths differ:
+`EnvironmentFile` if your paths differ. Note: the unit in `deploy/` is the one
+running on Frank's desktop, which listens on `127.0.0.1:8927` (this machine
+only). For LAN use as described here, change its `--host` to `0.0.0.0` and its
+`--port` to `8734`:
 
 ```bash
 sudo cp deploy/canto-reader.service /etc/systemd/system/canto-reader.service

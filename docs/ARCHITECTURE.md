@@ -28,10 +28,19 @@ and as a LAN web app on a home server. No accounts, no database.
    tokenised: each Chinese character is a token; a Latin word, number or emoji
    is one token; punctuation, spaces and line breaks are their own. Simplified
    characters get a Hong Kong traditional form for analysis only (the reader
-   always sees what was pasted). ToJyutping reads the whole converted passage
-   at once, so every character gets its reading in context. jieba splits each
-   run of Chinese characters into words. Sentences end at 。！？!?…； or a line
-   break. Results are cached by text.
+   always sees what was pasted). Whether the passage is simplified is decided
+   from all of it, and Cantonese characters OpenCC treats as simplified (吓)
+   are left alone in traditional text. Mixed text is converted through an
+   all-simplified view so OpenCC's phrase table sees whole phrases.
+   jieba splits each run of Chinese characters into words (numerals merge
+   into one number). ToJyutping then reads the words with spaces between them,
+   so a greedy match can't cross a word boundary (我｜會｜長高, not 會長). For
+   words of two or more characters, if the dictionaries list readings and
+   ToJyutping's isn't among them, the dictionary's reading wins (行長
+   hong4 zoeng2, 表面 biu2 min6). Sentences end at 。！？!?…；, at a chat-style
+   "." or at a line break; a reaction emoji joins its sentence. Quantities,
+   times, temperatures, accented words and emoji sequences stay whole tokens.
+   Results are cached by text.
 2. **Speak** (`POST /api/speech`, `services/speech.py`).
    - *Clear voices* (Standard): one request per sentence, with an SSML
      `<mark>` before each character or Latin word, so every character gets a
@@ -39,23 +48,33 @@ and as a LAN web app on a home server. No accounts, no database.
    - *Natural voices* (Chirp 3 HD, which ignores marks): one request per
      sentence, sent in parallel. Each sentence's start and end are exact,
      and the passage highlights sentence by sentence.
+   - The text sent is the analysed Hong Kong traditional form. A sentence too
+     long for one request is cut at a clause break, else between words.
    - Offsets come from the measured length of each MP3 piece (mutagen), so
      timing never drifts. Every piece is cached on disk; an edit only
      re-synthesises the sentences that changed.
 3. **Look up** (`POST /api/word`, `services/lexicon.py`, `services/word_lookup.py`).
    The clicked word comes from the analysis, with its Jyutping in context.
    Entries from all dictionaries are grouped by reading; the reading that
-   matches the context leads. The response also lists the other dictionary
-   words that contain the clicked character, so the reader can switch.
-4. **Meaning here** (`POST /api/word/meaning`): Claude glosses the word in its
-   sentence in at most a dozen words. Cached in memory.
+   matches the context leads; "variant of X" entries carry X's senses. The
+   response also lists the dictionary words containing the clicked character
+   (those that fit the sentence's word boundaries first) and, for a
+   simplified spelling, the other traditional words it can stand for
+   (钟: 鐘 clock, 鍾 cup).
+4. **Meaning here** (`POST /api/word/meaning`): Claude gets the sentence, the
+   word and the numbered dictionary senses, and returns a short gloss, the
+   number of the sense that fits (the panel moves it to the top), whether it
+   is sure (otherwise the panel says "Possibly"), and, for formal written
+   words, the everyday spoken word. Cached in memory.
 5. **Say the word** (`POST /api/word/speak`): clear voices are given the
    context Jyutping (`<phoneme alphabet="jyutping">`), so 會 is said wui2 or
    wui5 as the sentence needs. With a natural voice, a character with several
    readings is spoken by a clear voice of the same gender instead.
 6. **English** (`POST /api/english`): the sentences go to Claude numbered, and
    come back as JSON keyed by number, so English line *n* belongs to sentence
-   *n*. Cached per passage.
+   *n*. A sentence with words in it that comes back without English is asked
+   for once more. Cached per passage.
+7. **Examples** (`POST /api/say`): speaks a dictionary example sentence.
 
 ## 4. The interface (`templates/app.html`, `static/js/`)
 
