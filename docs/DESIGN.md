@@ -57,10 +57,15 @@ characters are large enough to learn from. (Review round 1, 2026-11-18.)
 ## The reading view
 
 - Each character is a cell with its own syllable directly above it, so a
-  syllable never sits over the wrong character. Cells of one word sit close;
-  words are separated by a gap about three times wider, so word boundaries
-  show in both rows. (Round 2 review, 2026-11-18: centring a word's Jyutping
-  as one block put syllables over the wrong characters.)
+  syllable never sits over the wrong character. (Round 2 review: centring a
+  word's Jyutping as one block put syllables over the wrong characters.)
+- Cells are as wide as their character or syllable, whichever is wider; the
+  tone digit is set smaller so long syllables spread a word less. Words are
+  separated by a fixed gap of about a quarter of a character on each side.
+  Long syllables still open a word up a little; equal-width cells (round 3)
+  made every short word as wide as its longest syllable, which was worse.
+- Simplified passages are drawn in the simplified-Chinese font, traditional
+  ones in the Hong Kong font, in the passage and in the word panel.
 - Closing punctuation stays with the word before it and opening punctuation
   with the word after it, so no line starts with 。 or ends with 「.
 - Hiding Jyutping collapses its row: the passage becomes normal type.

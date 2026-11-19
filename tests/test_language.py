@@ -55,6 +55,10 @@ class TokenizeTests(unittest.TestCase):
         self.assertEqual(number_jyutping("2.5"), "ji6 dim2 ng5")
         self.assertEqual(number_jyutping("1,000"), "jat1 cin1")
         self.assertEqual(number_jyutping("abc"), "")
+        self.assertEqual(number_jyutping("10,000"), "jat1 maan6")
+        self.assertEqual(number_jyutping("25000"), "ji6 maan6 ng5 cin1")
+        self.assertEqual(number_jyutping("2026", year=True), "ji6 ling4 ji6 luk6")
+
 
     def test_offsets_point_into_the_text(self):
         text = "我哋 OK，好呀"
@@ -107,6 +111,21 @@ class AnalyzerTests(unittest.TestCase):
         sentences = ["".join(t.text for t in analysis.tokens[a:b]) for a, b in analysis.sentences]
         self.assertEqual(sentences, ["阿媽：飲茶OK？", "細佬：好呀！👍🏻", "記得「早啲」。", "好。"])
 
+    def test_dates_and_years_in_context(self):
+        analysis = self.analyzer.analyze("2026年2月2日")
+        readings = [t.jyutping for t in analysis.tokens if t.kind == "num"]
+        self.assertEqual(readings, ["ji6 ling4 ji6 luk6", "ji6", "ji6"])
+
+    def test_yes_no_questions(self):
+        for text, word in (("去唔去呀？", "去唔去"), ("行唔行呀？", "行唔行"), ("你想唔想食呀？", "想唔想"), ("食唔食飯呀？", "食唔食")):
+            analysis = self.analyzer.analyze(text)
+            words = ["".join(t.text for t in analysis.tokens[w.start:w.end]) for w in analysis.words]
+            self.assertIn(word, words, text)
+
+    def test_context_readings_across_words(self):
+        self.assertIn("gaau3", self.jyutping("我瞓咗覺"))
+        self.assertTrue(self.jyutping("最後一行").endswith("hong4"))
+
     def test_titles_do_not_end_sentences(self):
         analysis = self.analyzer.analyze("Dr. Lee 到咗。")
         self.assertEqual(len(analysis.sentences), 1)
@@ -118,6 +137,13 @@ class AnalyzerTests(unittest.TestCase):
 
     def test_words_do_not_borrow_readings_across_a_boundary(self):
         self.assertEqual(self.jyutping("我會長高"), "ngo5 wui5 zoeng2 gou1")
+
+    @unittest.skipUnless(HAS_DATA, "dictionary data not installed")
+    def test_short_simplified_text_still_converts(self):
+        for text, expected in (("这里", "這裏"), ("几点", "幾點")):
+            analysis = self.analyzer.analyze(text)
+            got = "".join(t.analysis for t in analysis.tokens)
+            self.assertIn(got, (expected, expected.replace("裏", "裡")), text)
 
     def test_cantonese_characters_that_look_simplified_are_left_alone(self):
         for text, char in (("佢過嚟睇吓", "吓"), ("佢食晒喇", "晒"), ("郁手", "郁")):

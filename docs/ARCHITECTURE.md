@@ -31,7 +31,11 @@ and as a LAN web app on a home server. No accounts, no database.
    always sees what was pasted). Whether the passage is simplified is decided
    from all of it, and Cantonese characters OpenCC treats as simplified (吓)
    are left alone in traditional text. Mixed text is converted through an
-   all-simplified view so OpenCC's phrase table sees whole phrases.
+   all-simplified view, and each converted character is chosen by the
+   dictionary word it forms with its neighbours (頭发 -> 頭髮). 75 characters
+   that Hong Kong writing uses as they are (晒, 吓, 郁, 里…; found from words.hk
+   examples) count as evidence of neither, and are converted only in text that
+   is otherwise simplified.
    jieba splits each run of Chinese characters into words (numerals merge
    into one number). ToJyutping then reads the words with spaces between them,
    so a greedy match can't cross a word boundary (我｜會｜長高, not 會長). For

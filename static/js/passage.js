@@ -96,7 +96,11 @@ export function createPassageView({ container, scroller, onWordClick, onFollowCh
       closeWord();
     };
     const cellFor = (token, i, extraClass = "") => {
-      const syl = el("span", { class: "syl", lang: "yue-Latn", text: token.jp || "" });
+      // The tone digit is set smaller, so long syllables spread words less.
+      const syl = el("span", { class: "syl", lang: "yue-Latn" });
+      const m = /^(.*?)(\d)$/.exec(token.jp || "");
+      if (m && !m[1].includes(" ")) syl.append(m[1], el("span", { class: "tone", text: m[2] }));
+      else syl.textContent = token.jp || "";
       const ch = el("span", { class: "ch", text: token.t });
       const cell = el("span", { class: `cell ${cellClass(token.k)} ${extraClass}`.trim(), "data-t": i }, syl, ch);
       cells[i] = { cell, ch, syl: token.jp ? syl : null };

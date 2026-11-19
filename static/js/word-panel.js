@@ -8,6 +8,8 @@ import { el, icon, postJSON } from "./util.js";
 const SENSES_SHOWN = 5;
 
 export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync, onPlayFrom, onPickRange, onBeforeSpeak }) {
+  // Pasted characters are drawn in the passage's font (simplified or HK).
+  const writtenLang = () => (getPassage()?.script === "simplified" ? "zh-CN" : "zh-HK");
   let current = null;       // {start, end, anchor}
   let lastData = null;
   let controller = null;    // aborts a lookup that has been superseded
@@ -65,7 +67,7 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
 
     const parts = [
       el("div", { class: "word-head" },
-        el("span", { class: "word-hanzi", lang: "zh-HK", text: data.written }),
+        el("span", { class: "word-hanzi", lang: writtenLang(), text: data.written }),
         speakBtn,
       ),
       el("div", { class: "word-subhead" },
@@ -87,7 +89,7 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
     if (!data.readings.length && data.parts?.length) {
       parts.push(el("p", { class: "caption", text: "Not in the dictionary as one word. Its characters:" }));
       parts.push(el("ul", { class: "word-parts" }, data.parts.map((part) => el("li", {},
-        el("span", { lang: "zh-HK", class: "part-hanzi", text: part.written }),
+        el("span", { lang: writtenLang(), class: "part-hanzi", text: part.written }),
         el("span", { class: "part-jyutping", lang: "yue-Latn", text: part.jyutping }),
         el("span", { text: part.senses.length ? part.senses.join("; ") : "not in the dictionary" }),
       ))));
@@ -123,23 +125,21 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
         el("div", { class: "chips" }, data.others.map((other) => el("button", {
           type: "button", class: "chip", "aria-pressed": other.start === data.start && other.end === data.end ? "true" : "false",
           onclick: () => { onPickRange(other.start, other.end); show(other.start, other.end, { anchor: data.anchor }); },
-        }, el("span", { lang: "zh-HK", text: other.written }), other.jyutping ? el("span", { class: "chip-jp", text: other.jyutping }) : null))),
+        }, el("span", { lang: writtenLang(), text: other.written }), other.jyutping ? el("span", { class: "chip-jp", text: other.jyutping }) : null))),
       ));
     }
     body.replaceChildren(...parts);
   }
 
   function readingBlock(reading, showHead, first) {
-    const pos = [...new Set(reading.senses.map((s) => s.pos).filter(Boolean))].join(", ");
     const block = el("div", { class: "reading", "data-first": first ? "true" : null, "data-reading": reading.jyutping || "" });
     // A reading with no Jyutping always says so: the definition is attested,
     // the pronunciation above the passage is the analysis's, not the dictionary's.
     if (!reading.jyutping) showHead = true;
-    if (showHead || pos) {
+    if (showHead) {
       block.appendChild(el("div", { class: "reading-head" },
-        showHead ? el("span", { class: reading.jyutping ? "reading-jyutping" : "reading-jyutping caption", lang: "yue-Latn", text: reading.jyutping || "No Jyutping in the dictionary" }) : null,
-        showHead && reading.matches_context ? el("span", { class: "caption", text: "as read here" }) : null,
-        pos ? el("span", { class: "caption pos", text: pos }) : null,
+        el("span", { class: reading.jyutping ? "reading-jyutping" : "reading-jyutping caption", lang: "yue-Latn", text: reading.jyutping || "No Jyutping in the dictionary" }),
+        reading.matches_context ? el("span", { class: "caption as-read", text: "as read here" }) : null,
       ));
     }
     block.appendChild(el("ol", { class: "senses" }, reading.senses.slice(0, SENSES_SHOWN).map(senseItem)));
@@ -153,7 +153,9 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
   }
 
   function senseItem(sense) {
-    const item = el("li", { "data-sense": sense.text }, el("span", { class: "sense-text", text: sense.text }));
+    const item = el("li", { "data-sense": sense.text },
+      el("span", { class: "sense-text", text: sense.text }),
+      sense.pos ? el("span", { class: "caption pos", text: ` ${sense.pos}` }) : null);
     if (sense.example) {
       const ex = sense.example;
       item.appendChild(el("details", { class: "example" },
@@ -208,6 +210,16 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
     }
     block.querySelector(".caption").textContent = `Here the simplified character stands for ${form}`;
     meaning.after(block);
+    // The header and the dictionary readings below were for the other form.
+    const header = body.querySelector(".word-written-form");
+    if (header) {
+      const was = header.textContent;
+      header.textContent = form;
+      header.after(el("span", { class: "caption", text: ` (not ${was})` }));
+    }
+    body.querySelectorAll(".as-read").forEach((tag) => tag.remove());
+    const first = body.querySelector(".reading");
+    if (first) first.before(el("p", { class: "caption", text: `Other meanings of the character as written:` }));
   }
 
   function fillMeaning(result, errorText = "") {

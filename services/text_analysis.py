@@ -42,16 +42,17 @@ JOINERS = {"‍", "️", "︎"}
 _DIGIT_JP = ["ling4", "jat1", "ji6", "saam1", "sei3", "ng5", "luk6", "cat1", "baat3", "gau2"]
 
 
-def number_jyutping(text: str, before_measure: bool = False) -> str:
+def number_jyutping(text: str, before_measure: bool = False, year: bool = False) -> str:
     """Cantonese reading of a written number: 25 -> ji6 sap6 ng5,
-    2.5 -> ji6 dim2 ng5. A lone 2 before a measure word is loeng5 (2個)."""
+    10,000 -> jat1 maan6, 2.5 -> ji6 dim2 ng5. A lone 2 counting things
+    (2個) is loeng5; a year (2026年) is read digit by digit."""
     digits = text.translate(str.maketrans("０１２３４５６７８９．", "0123456789."))
     digits = digits.replace(",", "")
     if not re.fullmatch(r"\d+(?:\.\d+)?", digits):
         return ""
     whole, _, frac = digits.partition(".")
-    if len(whole) > 4:
-        out = [_DIGIT_JP[int(d)] for d in whole]   # long numbers digit by digit
+    if year or len(whole) > 8 or (len(whole) > 1 and whole.startswith("0")):
+        out = [_DIGIT_JP[int(d)] for d in whole]   # years, phone numbers, codes
     else:
         out = _integer_jyutping(int(whole), before_measure and not frac)
     if frac:
@@ -64,6 +65,18 @@ def _integer_jyutping(n: int, before_measure: bool) -> list[str]:
         return ["ling4"]
     if n == 2 and before_measure:
         return ["loeng5"]
+    if n >= 10000:
+        high, low = divmod(n, 10000)
+        out = _below_10000(high, leading=True) + ["maan6"]
+        if low:
+            if low < 1000:
+                out.append("ling4")
+            out += _below_10000(low, leading=False)
+        return out
+    return _below_10000(n, leading=True)
+
+
+def _below_10000(n: int, leading: bool) -> list[str]:
     units = [(1000, "cin1"), (100, "baak3"), (10, "sap6")]
     out: list[str] = []
     rest = n
@@ -74,7 +87,7 @@ def _integer_jyutping(n: int, before_measure: bool) -> list[str]:
             if zero:
                 out.append("ling4")
                 zero = False
-            if not (value == 10 and d == 1 and not out):
+            if not (value == 10 and d == 1 and not out and leading):
                 out.append("loeng5" if d == 2 and value >= 100 else _DIGIT_JP[d])
             out.append(name)
         elif out:
@@ -256,32 +269,48 @@ class Analyzer:
         looks_simplified = [t for t in han if direct[t.start] != t.text and simplified_view[t.start] == t.text]
         looks_traditional = sum(1 for t in han if simplified_view[t.start] != t.text)
         strong = [t for t in looks_simplified if t.text not in CANTONESE_AS_IS]
-        if not han:
-            script = "none"
-        elif not strong:
-            script = "traditional"
+        guarded = [t for t in looks_simplified if t.text in CANTONESE_AS_IS]
+        # Decide from the whole passage. Characters on the guard list (晒, 吓,
+        # 里…) are ordinary in Hong Kong writing, so alone they are no
+        # evidence either way.
+        if not han or not looks_simplified:
+            script = "none" if not han else "traditional"
+        elif strong and len(strong) >= looks_traditional:
+            script = "simplified"
+        elif strong:
+            script = "mixed"
+        elif looks_traditional:
+            script = "traditional"   # only guard characters, in traditional text
         else:
-            script = "mixed" if looks_traditional else "simplified"
-        clearly = script == "simplified" and len(strong) >= 3
-        convert = [t for t in looks_simplified if t.text not in CANTONESE_AS_IS or clearly]
+            script = "unclear"      # only guard characters and nothing else to go on
+
         chars = list(text)
-        for token in convert:
+        for token in strong:
             chars[token.start] = direct[token.start]
-        # Where OpenCC's answers differ (a phrase match in the all-simplified
-        # view, or a match starting at this character), keep the one that
-        # makes a dictionary word with its neighbours: 頭发 -> 頭髮, not 頭發.
+        if script == "simplified":
+            for token in guarded:
+                chars[token.start] = direct[token.start]
+        # Choose each converted (or guard) character by the dictionary word it
+        # makes with its neighbours: 頭发 -> 頭髮 (not 頭發), 食晒 stays, 这里
+        # -> 這裏. Ties keep OpenCC's answer for simplified text and the
+        # pasted character otherwise.
         if lexicon is not None:
-            for token in convert:
+            for token in strong + guarded:
                 i = token.start
-                options = [direct[i], traditional_view[i]]
+                options = [direct[i], traditional_view[i], text[i]]
                 for start in (i - 1, i):
                     if start >= 0:
                         window = self._s2hk.convert(simplified_view[start:start + 4])
                         if len(window) == min(4, len(text) - start):
                             options.append(window[i - start])
                 options = list(dict.fromkeys(o for o in options if o))
-                if len(options) > 1:
-                    chars[i] = max(options, key=lambda c: (_word_cover(lexicon, chars, i, c), c == direct[i]))
+                if token in guarded and script in ("traditional", "mixed", "unclear"):
+                    prefer = text[i]
+                else:
+                    prefer = direct[i]
+                chars[i] = max(options, key=lambda c: (_word_cover(lexicon, chars, i, c), c == prefer))
+        if script == "unclear":
+            script = "simplified" if any(chars[t.start] != t.text for t in guarded) else "traditional"
         changed = 0
         for token in han:
             token.analysis = chars[token.start]
@@ -293,9 +322,12 @@ class Analyzer:
         for k, token in enumerate(tokens):
             if token.kind == "num":
                 following = tokens[k + 1].analysis if k + 1 < len(tokens) and tokens[k + 1].kind == "han" else ""
-                token.jyutping = number_jyutping(token.text, before_measure=bool(following) and following in CLASSIFIERS | set("分秒年日月週周歲岁位隻蚊元粒"))
+                is_year = following == "年" and len(token.text) == 4
+                counting = bool(following) and following in CLASSIFIERS | set("分秒年週周歲岁位隻蚊元粒")
+                token.jyutping = number_jyutping(token.text, before_measure=counting and not is_year, year=is_year)
         if lexicon is not None:
             self._check_word_readings(tokens, words, lexicon)
+        _apply_context_readings(tokens)
         sentences = split_sentences(tokens)
         return Analysis(
             id=key, text=text, tokens=tokens, words=words, sentences=sentences,
@@ -342,10 +374,10 @@ class Analyzer:
                     break
             if not votes or current in votes:
                 continue
-            # Trust a dictionary reading over ToJyutping's only when words.hk
-            # gives it or two dictionaries agree: older sources alone often
-            # carry literary readings (行路 hang4 for the spoken haang4).
-            trusted = [r for r, src in votes.items() if "words.hk" in src or len(src) >= 2]
+            # Trust a dictionary reading over ToJyutping's when words.hk or the
+            # CC-CEDICT readings give it, or two dictionaries agree. CC-Canto
+            # alone often carries literary readings (行路 hang4 for haang4).
+            trusted = [r for r, src in votes.items() if "words.hk" in src or "cc-cedict" in src or len(src) >= 2]
             if not trusted:
                 continue
             syllables = sorted(trusted, key=lambda r: ("words.hk" not in votes[r], -len(votes[r])))[0].split()
@@ -363,10 +395,6 @@ class Analyzer:
                 while j < len(tokens) and tokens[j].kind == "han":
                     j += 1
                 run = "".join(t.analysis for t in tokens[i:j])
-                # Split on the spellings the word lists use (方便麪 -> 方便麵).
-                standard = _standard_form(run)
-                if len(standard) == len(run):
-                    run = standard
                 pos = i
                 after_number = i > 0 and tokens[i - 1].kind == "num"
                 for piece in _merge_numerals(self._segmenter.lcut(run, HMM=False), after_number):
@@ -412,6 +440,24 @@ class Analyzer:
         return spans[:limit]
 
 
+# Readings that depend on a word a little way off, which word-by-word reading
+# can't see. Pattern over the analysed text -> (character, reading) to set.
+CONTEXT_READINGS = [
+    (re.compile(r"[瞓睡](?:[咗緊過完晏飽番返]|唔)?覺"), "覺", "gaau3"),
+    (re.compile(r"(?:最後|第[一二三四五六七八九十\d]+|每|呢|嗰|上|下|一|兩|幾)行(?:字|文字|嘢|code|代碼)?(?=[，。！？\s]|$|字)"), "行", "hong4"),
+]
+
+
+def _apply_context_readings(tokens: list[Token]) -> None:
+    han = [t for t in tokens if t.kind == "han"]
+    text = "".join(t.analysis or t.text for t in han)
+    for pattern, char, reading in CONTEXT_READINGS:
+        for match in pattern.finditer(text):
+            for k in range(match.start(), match.end()):
+                if (han[k].analysis or han[k].text) == char:
+                    han[k].jyutping = reading
+
+
 NUMERALS = set("零〇一二三四五六七八九十百千萬万億亿兩两廿卅幾几")
 CLASSIFIERS = set("個个隻只條条張张本件位次度個粒枝支杯碗包盒樽支對对雙双架部間间層层套份")
 
@@ -439,8 +485,24 @@ def _merge_numerals(pieces: list[str], after_number: bool = False) -> list[str]:
         if out and len(out[-1]) == 1 and piece == "唔" + out[-1]:
             out[-1] += piece
             continue
+        # 食｜唔｜食飯 -> 食唔食｜飯 (the second verb swallowed by the next word)
+        if len(out) >= 2 and len(out[-2]) == 1 and out[-1] == "唔" and len(piece) > 1 and piece[0] == out[-2]:
+            verb = out[-2]
+            del out[-2:]
+            out.append(verb + "唔" + verb)
+            out.append(piece[1:])
+            continue
         if len(out) >= 2 and len(out[-2]) == 1 and out[-1] == "唔" and piece == out[-2]:
-            out[-2] += out.pop() + piece
+            verb = out[-2]
+            del out[-2:]
+            out.append(verb + "唔" + piece)
+            continue
+        # 想｜唔想 or 想唔｜想 forms from a longer split
+        if out and len(out[-1]) == 2 and out[-1][1] == "唔" and piece[:1] == out[-1][0]:
+            verb = out.pop()[0]
+            out.append(verb + "唔" + verb)
+            if piece[1:]:
+                out.append(piece[1:])
             continue
         out.append(piece)
     if after_number and out and len(out[0]) > 1 and out[0][0] in CLASSIFIERS:

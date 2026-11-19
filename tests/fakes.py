@@ -129,7 +129,7 @@ def fake_services(directory: Path | None = None) -> Services:
             segmenter_words=directory / "missing-segmenter.txt",  # jieba's own list
             overrides_path=ROOT / "data" / "overrides.tsv",
             cache_dir=directory / "cache",
-            lexicon_provider=lexicon.peek,
+            lexicon_provider=lexicon.ready,
         ),
         lexicon=lexicon,
         voice=voice,

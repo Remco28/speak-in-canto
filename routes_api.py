@@ -18,7 +18,7 @@ from services.word_lookup import follow_variants, readings_for
 
 api = Blueprint("api", __name__, url_prefix="/api")
 
-DATA_VERSION = 3  # matches scripts/setup_dictionaries.py
+DATA_VERSION = 4  # matches scripts/setup_dictionaries.py
 SAMPLE_SENTENCE = "你好，我係呢個聲音。今日天氣幾好，不如一齊去飲茶啦！"
 SPEEDS = (0.5, 2.0)
 
@@ -390,7 +390,8 @@ def _other_forms(lexicon, written: str, traditional: str) -> list[dict]:
     if len(written) == 1 or not candidates:
         candidates |= _per_character_forms(lexicon, written)
     forms = []
-    for form in sorted(candidates - {traditional}):
+    same_word = set(lookup_forms(traditional))   # 方便麪 and 方便麵 are one word
+    for form in sorted(candidates - same_word):
         useful = [r for r in readings_for(lexicon, form) if r.senses]
         if useful:
             forms.append({"form": form, "jyutping": useful[0].jyutping, "senses": [x.text for x in useful[0].senses[:3]]})

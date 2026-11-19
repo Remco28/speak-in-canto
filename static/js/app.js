@@ -185,6 +185,7 @@ async function loadSpeech({ autoplay = false, resumeSentence = false } = {}) {
     if (passage?.id !== forPassage) return;
     autoplayPending = false;
     player.setPreparing(false);
+    if ($("notice").dataset.kind === "error" && /Press play to try again/.test($("notice-text").textContent)) notify("");
     player.load(speech, passage);
     $("passage").dataset.sync = speech.sync;
     wordPanel.refreshPlayLabel();
@@ -224,7 +225,7 @@ $("download-btn").addEventListener("click", async (event) => {
   } catch (err) {
     notify(err.message);
   } finally {
-    link.removeAttribute("aria-disabled");
+    if (document.body.dataset.state === "reading") link.removeAttribute("aria-disabled");
     link.removeAttribute("aria-busy");
     link.querySelector("use").setAttribute("href", `${window.CANTO.sprite}#i-download`);
     link.querySelector("svg").classList.remove("spin");

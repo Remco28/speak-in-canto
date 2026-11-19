@@ -34,7 +34,7 @@ WORDSHK_FREQ_URL = "https://words.hk/faiman/analysis/existingwordcount.csv"
 USER_AGENT = "CantoReader-setup/1.0 (personal, non-commercial)"
 # Bump when the way the word list is built changes; the app warns when the
 # installed data is older, so a rerun is never silently skipped.
-DATA_VERSION = 3
+DATA_VERSION = 4
 
 FILES = {
     "cedict": "cc-cedict.u8",
@@ -179,6 +179,15 @@ def build_segmenter_words() -> int:
         if not keep(word):
             continue
         merged[word] = max(merged.get(word, 0), freq.get(word, 0) * 50, 50)
+
+    # Hong Kong spellings of every word too (方便麵 -> 方便麪), since the
+    # passage is analysed in Hong Kong forms.
+    to_hk_variants = opencc.OpenCC("t2hk")
+    for word, count in list(merged.items()):
+        if len(word) >= 2:
+            variant = to_hk_variants.convert(word)
+            if variant != word and len(variant) == len(word):
+                merged[variant] = max(merged.get(variant, 0), count)
 
     path = OUT / FILES["segmenter"]
     with path.open("w", encoding="utf-8") as handle:
