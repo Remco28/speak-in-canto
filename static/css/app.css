@@ -292,7 +292,10 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 .passage.interlinear .en-status { display: block; margin: 0 0 var(--space-3); }
 .passage.interlinear.hide-english .en-line { display: none; }
 body[data-english="inline"] .english-panel { display: none; }
-body[data-english="inline"] .side { grid-template-rows: minmax(0, 1fr); }
+/* Inline English: the word gets the whole side panel, even once the English
+   has loaded (the split rule for side mode is more specific, so match it). */
+body[data-english="inline"] .side,
+body[data-english="inline"] .side:has(.english-panel.loaded) { grid-template-rows: minmax(0, 1fr); }
 
 .script-tag { max-width: calc(var(--hanzi-size) * 26); margin: 0 auto var(--space-3); }
 .follow-btn[data-direction="up"] .icon { transform: rotate(180deg); }
