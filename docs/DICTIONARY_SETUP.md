@@ -1,70 +1,49 @@
-# Dictionary Setup (No-AI)
+# Dictionary setup
 
-This feature expects two local source files:
-- `data/dictionaries/cc-cedict.u8`
-- `data/dictionaries/cc-canto.u8`
-
-## 1. Download source files
-
-### CC-CEDICT
-Download the latest release from MDBG:
-- Page: https://www.mdbg.net/chinese/dictionary?page=cc-cedict
-- File: `cedict_1_0_ts_utf-8_mdbg.zip` (UTF-8, traditional + simplified)
-- Extract `cedict_ts.u8` from the zip and use that as the `--cedict` input.
-
-### CC-Canto
-Download the latest CC-Canto data:
-- Page: https://cantonese.org/download.html
-  (the link "The latest version of CC-Canto can be downloaded here")
-- File: `cccanto-webdist.txt` (CC-CEDICT format, with Jyutping readings in `{}`)
-
-Both sources are CC BY-SA licensed; see `docs/DICTIONARY_DATA_LICENSES.md` for
-the attribution record to fill in.
-
-## 2. Copy and validate into project paths
-Use the helper script:
+Word lookup, the word list used to split sentences into words, and the
+Jyutping shown for dictionary entries all come from files in
+`data/dictionaries/`. They are not in git. Download them with:
 
 ```bash
-.venv/bin/python scripts/prepare_dictionary_data.py \
-  --cedict /path/to/your/cedict-file.u8 \
-  --cccanto /path/to/your/cccanto-file.u8
+.venv/bin/python scripts/setup_dictionaries.py
 ```
 
-What it does:
-- Copies the files into `data/dictionaries/`
-- Renames them to expected runtime names
-- Parses both files and validates that each has a reasonable number of terms
+The laptop installer runs this for you. On the home server, run it once after
+cloning, and again whenever you want fresh data; then restart the app.
 
-## 3. Verify app env
-In `.env` (or deployment env vars):
+## What it downloads
 
-```env
-DICTIONARY_ENABLED=true
-DICTIONARY_CC_CEDICT_PATH=data/dictionaries/cc-cedict.u8
-DICTIONARY_CC_CANTO_PATH=data/dictionaries/cc-canto.u8
-MAX_DICTIONARY_INPUT_CHARS=12000
-MAX_DICTIONARY_ALTERNATIVES=3
-MAX_DICTIONARY_TERM_CHARS=64
-```
+| File | Source | What it gives the app |
+|---|---|---|
+| `cc-cedict.u8` | CC-CEDICT, mdbg.net (updated daily) | The broadest English glosses |
+| `cc-canto.u8` | CC-Canto 2017-02-02, cantonese.org | Cantonese words and Jyutping |
+| `cc-cedict-canto-readings.u8` | cantonese.org | Jyutping for about 80% of CC-CEDICT |
+| `wordshk.csv` | words.hk (粵典), via its data request form | The best Cantonese–English entries, with examples |
+| `wordshk-frequency.csv` | words.hk word counts (public domain) | How common each word is, for word splitting |
 
-## 4. Quick functional check
-1. Start app (no login required).
-2. Paste Cantonese text and press `Read` once (to populate Reader tokens).
-3. Switch Reader mode toggle to `Dictionary`.
-4. Tap on a word/phrase in Reader.
+It then builds `segmenter-words.txt`: every headword from the three
+dictionaries plus jieba's own list, weighted by the words.hk counts. The app
+splits sentences into words with jieba and this list.
 
-Expected:
-- Floating definition popover appears near clicked term.
-- Alternatives appear under collapsed details when available.
-- Term is spoken automatically using current voice mode/voice selection.
-- If files are missing/invalid, API returns `503` and UI shows the error.
+If a download fails, the script says which one and exits non-zero; run it
+again later. CC-CEDICT and CC-Canto are required; the rest improve results.
+`--skip-wordshk` leaves out words.hk.
 
-## 5. Deployment notes
-Dictionary files are git-ignored and must be copied into `data/dictionaries/`
-on each machine (laptop and home server). Use `scripts/prepare_dictionary_data.py`
-on each machine, or copy the prepared files from your laptop to the server.
+## How the app uses them
 
-If you place the files elsewhere, override the paths via:
+- At start-up the dictionaries load in a background thread. The parsed result
+  is cached in `instance/cache/lexicon/` and rebuilt automatically when any
+  file changes, so later starts take about half a second.
+- Lookup tries the word as written in Hong Kong traditional characters, then
+  the standard spellings CC-CEDICT uses (麪 → 麵, 衞 → 衛).
+- Senses are grouped by reading. The reading that matches the Jyutping shown in
+  the passage comes first, words.hk senses lead, and surnames, variants and
+  cross-references sink to the end.
 
-- `DICTIONARY_CC_CEDICT_PATH=/absolute/path/to/cc-cedict.u8`
-- `DICTIONARY_CC_CANTO_PATH=/absolute/path/to/cc-canto.u8`
+## Fixing a wrong reading or word split
+
+Add a line to `data/overrides.tsv` (a word, a tab, its Jyutping), then restart
+the app. The override is used both for Jyutping and for word splitting. For
+example, `枝參	zi1 sam1` makes a ginseng label read 參 as sam1.
+
+Licences: `docs/DICTIONARY_DATA_LICENSES.md`.

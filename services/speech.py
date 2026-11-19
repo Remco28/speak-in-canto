@@ -116,7 +116,9 @@ class SpeechService:
         aligner: Aligner | None = None,
         max_workers: int = 6,
         time_budget_seconds: float = 120.0,
+        duration: Callable[[bytes], float] = mp3_duration,
     ) -> None:
+        self.duration = duration
         self.synthesizer = synthesizer
         self.cache = cache
         self.aligner = aligner
@@ -147,7 +149,7 @@ class SpeechService:
         offset = 0.0
         aligned_all = family != "clear" and self.aligner is not None
         for piece, (audio, marks) in zip(pieces, results):
-            length = mp3_duration(audio)
+            length = self.duration(audio)
             if family == "clear":
                 for name, seconds in marks:
                     token = piece.marks.get(name)

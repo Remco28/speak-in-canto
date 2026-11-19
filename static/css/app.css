@@ -56,6 +56,7 @@
   --accent-ink: #ffffff;
   --accent-soft: #cdebe7;   /* spoken character */
   --accent-faint: #eaf6f4;  /* spoken sentence */
+  --sentence-hint: #f3faf9; /* spoken sentence when characters are highlighted */
   --select-ring: #0d6f69;
   --danger: #b42318;
   --danger-soft: #fdecea;
@@ -76,6 +77,7 @@
     --accent-ink: #0b1f1d;
     --accent-soft: #1f4a46;
     --accent-faint: #172d2c;
+    --sentence-hint: #1b2629;
     --select-ring: #4fc3b8;
     --danger: #ff8a7e;
     --danger-soft: #3a1d1b;
@@ -178,11 +180,13 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 
 /* Notice strip */
 .notice {
+  flex: none;
   display: flex; align-items: center; gap: var(--space-2);
   padding: var(--space-2) var(--space-4);
-  background: var(--danger-soft); color: var(--danger);
+  background: var(--accent-faint); color: var(--accent);
   border-bottom: 1px solid var(--border);
 }
+.notice[data-kind="error"] { background: var(--danger-soft); color: var(--danger); }
 .notice #notice-text { flex: 1; color: var(--ink); }
 .notice code { font-size: var(--text-caption); }
 
@@ -234,6 +238,9 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 .word.plain { cursor: default; }
 .word:not(.plain):hover { background: var(--canvas); }
 .sentence.speaking .word { background: var(--accent-faint); border-radius: 0; }
+/* When each character is highlighted, the sentence only needs a hint. */
+.passage[data-sync="character"] .sentence.speaking .word,
+.passage[data-sync="character"] .sentence.speaking .punct-col { background: var(--sentence-hint); }
 .word.selected { box-shadow: inset 0 0 0 2px var(--select-ring); border-radius: var(--radius-small); }
 
 .jp-row {

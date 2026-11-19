@@ -1,0 +1,184 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from services.lexicon import clean_sense, load_lexicon, normalize_jyutping, parse_wordshk_entry
+from services.text_analysis import Analyzer, lookup_forms, normalize, tokenize
+from services.word_lookup import readings_for
+from tests.fakes import ROOT, write_dictionary
+
+SEGMENTER = ROOT / "data" / "dictionaries" / "segmenter-words.txt"
+
+
+def analyzer(directory: Path) -> Analyzer:
+    return Analyzer(segmenter_words=SEGMENTER, overrides_path=ROOT / "data" / "overrides.tsv", cache_dir=directory / "cache")
+
+
+class TokenizeTests(unittest.TestCase):
+    def test_kinds_and_runs(self):
+        tokens = tokenize("飲茶OK？\n帶iPad 2.5mg 👍🏻")
+        self.assertEqual(
+            [(t.text, t.kind) for t in tokens],
+            [
+                ("飲", "han"), ("茶", "han"), ("OK", "latin"), ("？", "punct"), ("\n", "newline"),
+                ("帶", "han"), ("iPad", "latin"), (" ", "space"), ("2.5mg", "latin"), (" ", "space"), ("👍🏻", "other"),
+            ],
+        )
+
+    def test_offsets_point_into_the_text(self):
+        text = "我哋 OK，好呀"
+        for token in tokenize(text):
+            self.assertEqual(text[token.start:token.start + len(token.text)], token.text)
+
+    def test_normalize_collapses_blank_lines_and_crlf(self):
+        self.assertEqual(normalize("  一\r\n\r\n\r\n二  \n"), "一\n\n二")
+
+
+class AnalyzerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.analyzer = analyzer(Path(cls.tmp.name))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def jyutping(self, text):
+        analysis = self.analyzer.analyze(text)
+        return " ".join(t.jyutping for t in analysis.tokens if t.kind == "han")
+
+    def test_jyutping_follows_context(self):
+        self.assertEqual(self.jyutping("長者"), "zoeng2 ze2")
+        self.assertEqual(self.jyutping("長期"), "coeng4 kei4")
+        self.assertEqual(self.jyutping("我哋"), "ngo5 dei6")
+        self.assertEqual(self.jyutping("行路去銀行"), "haang4 lou6 heoi3 ngan4 hong4")
+        self.assertEqual(self.jyutping("我會去開會"), "ngo5 wui5 heoi3 hoi1 wui2")
+
+    def test_override_list_fixes_the_ginseng_label(self):
+        self.assertIn("sam1", self.jyutping("枝參段"))
+
+    def test_simplified_is_read_through_traditional_and_shown_as_pasted(self):
+        analysis = self.analyzer.analyze("原丛圆粒短粒枝参段/剪口")
+        self.assertEqual(analysis.script, "simplified")
+        tokens = [t for t in analysis.tokens if t.kind == "han"]
+        self.assertEqual(tokens[1].text, "丛")
+        self.assertEqual(tokens[1].analysis, "叢")
+        self.assertTrue(all(t.jyutping for t in tokens))
+
+    def test_traditional_text_is_left_alone(self):
+        analysis = self.analyzer.analyze("市區最低氣溫會降至大約十二度")
+        self.assertEqual(analysis.script, "traditional")
+        self.assertTrue(all(t.analysis == t.text for t in analysis.tokens if t.kind == "han"))
+
+    def test_sentences_split_on_end_punctuation_and_lines(self):
+        analysis = self.analyzer.analyze("阿媽：飲茶OK？\n細佬：好呀！👍🏻\n記得「早啲」。好。")
+        sentences = ["".join(t.text for t in analysis.tokens[a:b]) for a, b in analysis.sentences]
+        self.assertEqual(sentences, ["阿媽：飲茶OK？", "細佬：好呀！", "👍🏻", "記得「早啲」。", "好。"])
+
+    @unittest.skipUnless(SEGMENTER.exists(), "dictionary data not installed")
+    def test_words_split_where_a_reader_expects(self):
+        analysis = self.analyzer.analyze("我哋今晚去飲茶")
+        words = ["".join(t.text for t in analysis.tokens[w.start:w.end]) for w in analysis.words]
+        self.assertEqual(words, ["我哋", "今晚", "去", "飲茶"])
+
+    def test_every_han_token_belongs_to_a_word(self):
+        analysis = self.analyzer.analyze("我哋今晚去飲茶，你要唔要一齊嚟呀？")
+        for token in analysis.tokens:
+            if token.kind == "han":
+                self.assertIsNotNone(token.word)
+
+    def test_results_are_cached_by_text(self):
+        first = self.analyzer.analyze("你好")
+        self.assertIs(first, self.analyzer.analyze("你好"))
+
+    def test_lookup_forms_include_standard_spellings(self):
+        self.assertIn("麵粉", lookup_forms("麪粉"))
+
+
+class LexiconTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        files = write_dictionary(Path(cls.tmp.name))
+        cls.lexicon = load_lexicon(files["cedict"], files["canto"], files["readings"], files["wordshk"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_lines_with_trailing_comments_are_kept(self):
+        senses = [s for e in self.lexicon.entries("去") for s in e.senses]
+        self.assertIn("to go", senses)
+
+    def test_cedict_entries_get_jyutping_from_the_readings_file(self):
+        entry = self.lexicon.entries("蝦餃")[0]
+        self.assertEqual(entry.jyutping, "haa1 gaau2")
+
+    def test_mandarin_pinyin_is_removed_from_senses(self):
+        senses = [s for e in self.lexicon.entries("蝦") for s in e.senses]
+        self.assertIn("used in 蝦蟆", senses)
+        self.assertFalse(any("[" in s for s in senses))
+        bank = [s for e in self.lexicon.entries("銀行") for s in e.senses]
+        self.assertIn("measure word: 家,個", bank)
+
+    def test_wordshk_only_published_entries(self):
+        self.assertTrue(any(e.source == "words.hk" for e in self.lexicon.entries("飲茶")))
+        self.assertFalse(self.lexicon.has("秘密"))
+
+    def test_wordshk_entry_parsing(self):
+        pos, senses = parse_wordshk_entry(
+            "(pos:動詞)\n<explanation>\nyue:去\neng:to go\n<eg>\nyue:去咗。 (heoi3 zo2.)\neng:Gone.\n----\n"
+            "<explanation>\nyue:除\neng:to remove #something"
+        )
+        self.assertEqual(pos, "verb")
+        self.assertEqual([s for s, _ in senses], ["to go", "to remove something"])
+        self.assertEqual(senses[0][1].jyutping, "heoi3 zo2.")
+        self.assertIsNone(senses[1][1])
+
+    def test_simplified_index(self):
+        self.assertIn("叢", self.lexicon.traditional_forms("丛"))
+
+    def test_helpers(self):
+        self.assertEqual(normalize_jyutping("Haa1  Gaau2"), "haa1 gaau2")
+        self.assertEqual(normalize_jyutping("ha ma"), "")
+        self.assertEqual(clean_sense("CL:個|个[ge4]"), "measure word: 個")
+
+
+class WordLookupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        files = write_dictionary(Path(cls.tmp.name))
+        cls.lexicon = load_lexicon(files["cedict"], files["canto"], files["readings"], files["wordshk"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_reading_that_fits_the_sentence_comes_first(self):
+        self.assertEqual(readings_for(self.lexicon, "會", "wui2")[0].senses[0].text, "meeting")
+        self.assertEqual(readings_for(self.lexicon, "會", "wui5")[0].senses[0].text, "can")
+
+    def test_general_senses_before_slang(self):
+        senses = [s.text for s in readings_for(self.lexicon, "去", "heoi3")[0].senses]
+        self.assertLess(senses.index("to go"), senses.index("(adjective) passed away"))
+
+    def test_wordshk_senses_lead_and_carry_examples(self):
+        first = readings_for(self.lexicon, "飲茶", "jam2 caa4")[0].senses[0]
+        self.assertEqual(first.source, "words.hk")
+        self.assertEqual(first.example.english, "Let's go for dim sum.")
+
+    def test_surnames_sink(self):
+        readings = readings_for(self.lexicon, "原")
+        self.assertEqual(readings[0].senses[0].text, "former")
+
+    def test_duplicate_senses_merge(self):
+        senses = [s.text.lower() for r in readings_for(self.lexicon, "蝦", "haa1") for s in r.senses]
+        self.assertEqual(senses.count("shrimp"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,8 +1,14 @@
 Flask==3.1.3
+werkzeug==3.1.9
+waitress==3.0.2
+python-dotenv==1.2.4
 anthropic==2.8.0
 google-cloud-texttospeech==2.38.0
-waitress==3.0.2
-werkzeug==3.1.9
-python-dotenv==1.2.4
-pycantonese==3.4.0
+# Language data: Jyutping in context, word splitting, simplified → traditional
+ToJyutping==3.2.0
+jieba==0.42.1
+opencc==1.4.2
+# Measures the length of each piece of synthesised audio
+mutagen==1.48.1
+# jieba imports pkg_resources, removed from setuptools 81
 setuptools>=68.0.0,<81.0.0

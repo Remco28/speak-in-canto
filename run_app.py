@@ -74,7 +74,7 @@ def main() -> None:
     # Persist localStorage (voice pins/selection) across launches.
     Path(STORAGE_PATH).mkdir(parents=True, exist_ok=True)
 
-    webview.create_window("Canto Reader", URL, width=1100, height=800)
+    webview.create_window("Canto Reader", URL, width=1100, height=800, min_size=(960, 640))
     webview.start(icon=ICON_PATH, private_mode=False, storage_path=STORAGE_PATH)
 
 

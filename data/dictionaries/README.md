@@ -1,13 +1,5 @@
-# Dictionary Data Files
+# Dictionary data
 
-Place licensed dictionary source files here for local dictionary mode.
-
-Expected default filenames:
-- `data/dictionaries/cc-cedict.u8`
-- `data/dictionaries/cc-canto.u8`
-
-You can override paths with env vars:
-- `DICTIONARY_CC_CEDICT_PATH`
-- `DICTIONARY_CC_CANTO_PATH`
-
-Do not commit private/proprietary data files without checking license terms.
+Downloaded here by `scripts/setup_dictionaries.py`; not committed to git.
+What each file is and where it comes from: `docs/DICTIONARY_SETUP.md`.
+Licences: `docs/DICTIONARY_DATA_LICENSES.md` (do not redistribute `wordshk.csv`).

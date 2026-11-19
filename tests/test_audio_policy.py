@@ -4,6 +4,7 @@ import os
 import unittest
 
 from app import create_app
+from tests.fakes import fake_services
 from services.audio_policy import (
     audio_url_prefix,
     public_audio_url,
@@ -16,7 +17,7 @@ class AudioPolicyTests(unittest.TestCase):
         os.environ["FLASK_ENV"] = "development"
         # Never inherit a stale TEMP_AUDIO_DIR from another test module.
         os.environ["TEMP_AUDIO_DIR"] = "static/temp_audio"
-        self.app = create_app()
+        self.app = create_app(fake_services())
         self.app.config["TESTING"] = True
 
     def test_default_dir_resolves_inside_static_with_static_url(self):

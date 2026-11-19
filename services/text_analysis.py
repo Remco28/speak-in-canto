@@ -117,6 +117,7 @@ class Analyzer:
     _segmenter: jieba.Tokenizer | None = None
     _jyutping: object | None = None
     _s2hk: opencc.OpenCC | None = None
+    _hk2s: opencc.OpenCC | None = None
     _cache: OrderedDict = field(default_factory=OrderedDict)
 
     # -- setup -------------------------------------------------------------
@@ -136,6 +137,7 @@ class Analyzer:
             segmenter.add_word(word, freq=10**7)
         self._jyutping = ToJyutping.customize(overrides) if overrides else ToJyutping
         self._s2hk = opencc.OpenCC("s2hk")
+        self._hk2s = opencc.OpenCC("hk2s")
         self._segmenter = segmenter
 
     def _read_overrides(self) -> dict[str, str]:
@@ -174,13 +176,22 @@ class Analyzer:
         converted = self._s2hk.convert(text)
         if len(converted) != len(text):  # never expected; keep positions safe
             converted = text
+        # s2hk also swaps some traditional characters for Hong Kong variants
+        # (溫 -> 温). Take its answer only where the pasted character is a
+        # simplified one, i.e. one that the reverse conversion leaves alone.
+        simplified_view = self._hk2s.convert(text)
+        chars = list(converted)
         changed = 0
         han_count = 0
         for token in tokens:
             if token.kind == "han":
                 han_count += 1
-                token.analysis = converted[token.start]
+                i = token.start
+                if chars[i] != text[i] and simplified_view[i] != text[i]:
+                    chars[i] = text[i]
+                token.analysis = chars[i]
                 changed += token.analysis != token.text
+        converted = "".join(chars)
         script = "none" if not han_count else "traditional" if not changed else (
             "simplified" if changed * 5 >= han_count or changed >= 3 else "mixed"
         )

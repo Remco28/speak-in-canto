@@ -8,6 +8,9 @@ ranked so the reading that fits the sentence comes first.
 from __future__ import annotations
 
 import csv
+import hashlib
+import os
+import pickle
 import re
 import threading
 from dataclasses import dataclass, field
@@ -263,6 +266,44 @@ def load_lexicon(
     return lexicon
 
 
+CACHE_FORMAT = 3  # bump when Entry or the parsing changes
+
+
+def _cache_key(paths: tuple[Path | None, ...]) -> str:
+    parts = [str(CACHE_FORMAT)]
+    for path in paths:
+        if path is not None and path.exists():
+            stat = path.stat()
+            parts.append(f"{path.name}:{stat.st_size}:{int(stat.st_mtime)}")
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
+def load_lexicon_cached(paths: tuple[Path | None, ...], cache_dir: Path | None) -> Lexicon:
+    """load_lexicon, with a pickled copy that is rebuilt whenever a source file
+    changes. Parsing the text files takes several seconds; the copy loads in one."""
+    if cache_dir is None:
+        return load_lexicon(*paths)
+    cache_file = cache_dir / f"lexicon-{_cache_key(paths)}.pickle"
+    if cache_file.exists():
+        try:
+            with cache_file.open("rb") as handle:
+                return pickle.load(handle)
+        except Exception:  # noqa: BLE001 - a bad cache is rebuilt below
+            cache_file.unlink(missing_ok=True)
+    lexicon = load_lexicon(*paths)
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        for old in cache_dir.glob("lexicon-*.pickle"):
+            old.unlink(missing_ok=True)
+        tmp = cache_file.with_suffix(".tmp")
+        with tmp.open("wb") as handle:
+            pickle.dump(lexicon, handle, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, cache_file)
+    except OSError:
+        pass
+    return lexicon
+
+
 class LexiconStore:
     """Loads the lexicon once, in the background, and hands it out."""
 
@@ -272,8 +313,10 @@ class LexiconStore:
         canto_path: Path,
         readings_path: Path | None = None,
         wordshk_path: Path | None = None,
+        cache_dir: Path | None = None,
     ) -> None:
         self._paths = (cedict_path, canto_path, readings_path, wordshk_path)
+        self._cache_dir = cache_dir
         self._lock = threading.Lock()
         self._lexicon: Lexicon | None = None
         self._error: LexiconUnavailable | None = None
@@ -282,14 +325,14 @@ class LexiconStore:
         with self._lock:
             if self._lexicon is None and self._error is None:
                 try:
-                    self._lexicon = load_lexicon(*self._paths)
+                    self._lexicon = load_lexicon_cached(self._paths, self._cache_dir)
                 except LexiconUnavailable as exc:
                     self._error = exc
             if self._error is not None:
                 # Re-check on every call so installing the files needs no restart.
                 if all(p.exists() for p in self._paths[:2]):
                     self._error = None
-                    self._lexicon = load_lexicon(*self._paths)
+                    self._lexicon = load_lexicon_cached(self._paths, self._cache_dir)
                 else:
                     raise self._error
             return self._lexicon

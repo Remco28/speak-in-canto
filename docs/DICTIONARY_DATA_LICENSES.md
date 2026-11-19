@@ -1,35 +1,30 @@
-# Dictionary Data Licenses
+# Dictionary data licences
 
-This project's dictionary mode is designed for local, no-AI lookup and expects these data sources:
+The data files are downloaded to each machine by `scripts/setup_dictionaries.py`
+and are never committed to git. Canto Reader is a personal, non-commercial app
+that is not distributed; the terms below allow that use. Do not redistribute
+the downloaded files, and in particular do not publish `wordshk.csv`.
 
-- CC-CEDICT
-- CC-Canto
+| Source | Where from | Licence |
+|---|---|---|
+| CC-CEDICT | https://www.mdbg.net/chinese/dictionary?page=cc-cedict | Creative Commons Attribution-ShareAlike 4.0 |
+| CC-Canto 2017-02-02 | https://cantonese.org/download.html | Creative Commons Attribution-ShareAlike 3.0 |
+| Cantonese readings for CC-CEDICT (2015-09-23) | https://cantonese.org/download.html | Creative Commons Attribution-ShareAlike 3.0 |
+| words.hk (粵典) | https://words.hk/faiman/request_data/ | Non-Commercial Open Data License 1.0 (https://words.hk/base/hoifong/) |
+| words.hk word frequencies | https://words.hk/faiman/analysis/ | Public domain |
+| jieba's built-in word list | bundled with the jieba package | MIT |
 
-## Required Attribution and License Tracking
-Before shipping dictionary data in production, maintain:
+## words.hk terms, in short
 
-1. Source URL for each file
-2. Retrieved date
-3. Version or snapshot identifier
-4. Full license text or official license link
-5. Attribution text included in this file and user-facing legal docs (if needed)
+- Use is allowed for any non-commercial purpose. A personal app that is not
+  distributed or sold qualifies.
+- Anything distributed must carry words.hk's copyright notice, disclaimer,
+  credits and a link back. Canto Reader distributes nothing, so this does not
+  apply; if that ever changes, re-read the licence first.
+- The app loads only entries that words.hk has reviewed and published
+  (status `OK`, `已公開`). The licence clearly covers those.
 
-## Source Pointers
-- CC-CEDICT project wiki: https://cc-cedict.org/wiki/
-- CC-Canto project site: https://cantonese.org/
+## Attribution
 
-## Attribution Record
-- CC-CEDICT source URL: https://www.mdbg.net/chinese/dictionary?page=cc-cedict
-- CC-CEDICT retrieved date: 2026-08-18
-- CC-CEDICT version/snapshot: latest release 2026-08-18 (124,871 entries)
-- CC-CEDICT license: Creative Commons Attribution-ShareAlike 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
-
-- CC-Canto source URL: https://cantonese.org/download.html
-- CC-Canto retrieved date: 2026-08-18
-- CC-Canto version/snapshot: 2017-02-02
-- CC-Canto license: Creative Commons Attribution-ShareAlike 3.0 (https://creativecommons.org/licenses/by-sa/3.0/)
-
-## Repository Policy
-- Do not add third-party dictionary files without validating license terms.
-- Keep raw source files in `data/dictionaries/`.
-- If files are absent, dictionary mode remains non-fatal and returns `503` from `/api/dictionary/lookup`.
+Dictionary data: CC-CEDICT (MDBG), CC-Canto and its CC-CEDICT readings
+(Pleco Inc.), and words.hk 粵典 (https://words.hk).

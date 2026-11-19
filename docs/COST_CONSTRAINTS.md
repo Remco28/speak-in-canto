@@ -36,15 +36,22 @@ limits and guardrails.
   when exceeded.
 
 ## 3. Audio Regeneration (No-Double-Dip)
-- Playback speed is handled via the browser's `audio.playbackRate`; never
-  re-request audio for a different speed.
+- Changing the speed while listening uses the browser's `audio.playbackRate`;
+  it never re-requests audio. The next Read synthesises at the new speed.
+- Every synthesised sentence is cached on disk (`instance/cache/speech`, capped
+  by `SPEECH_CACHE_BYTES`), so reading a passage again, or after a small edit,
+  only pays for the sentences that changed.
 - Changing the voice triggers a new billed request. The UI reflects the current
   selection before reading.
 
 ## 4. Local Resource Management
-- Generated MP3s are stored in `static/temp_audio/` with a TTL (default 4 hours).
+- Finished MP3s are stored in `static/temp_audio/` with a TTL (default 24 hours).
 - Hard cleanup caps:
-    - `MAX_TEMP_AUDIO_FILES=120`
+    - `MAX_TEMP_AUDIO_FILES=400`
     - `MAX_TEMP_AUDIO_BYTES=300MB`
   Cleanup runs before and after synthesis; oldest files are evicted first.
-- Jyutping uses the local `pycantonese` library (no external API calls).
+- Jyutping (ToJyutping), word splitting (jieba) and simplified conversion
+  (OpenCC) run locally with no external calls.
+- Claude is called for the English (once per passage, cached) and for the
+  "In this sentence" meaning of a clicked word (once per word and sentence,
+  cached in memory).

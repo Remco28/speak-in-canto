@@ -1,135 +1,98 @@
 # Canto Reader
 
-A personal Cantonese reading app:
-- Google Cloud Text-to-Speech playback
-- Character-level sync highlighting in Standard voice mode
-- High Quality voice mode (no sync)
-- English translation via the Anthropic API (Claude)
-- Local dictionary lookup mode (phrase-first, no AI)
-- Dictionary popup + click-to-speak with cached term audio
+A personal Cantonese reader for someone who speaks the language but reads few
+characters. Paste a chat message, a news story, a recipe or a label, in
+traditional or simplified characters, and:
 
-It runs as a lightweight desktop app on an Ubuntu/Debian laptop and can also
-run from source on a headless home server over the LAN. There is no Docker, no
-authentication, and no cloud hosting.
+- **See how it's said.** Jyutping sits over every word, read in context
+  (長者 zoeng2 ze2, 長期 coeng4 kei4).
+- **Hear it.** A Hong Kong Cantonese voice reads the passage. Clear voices
+  highlight each character as it's spoken; natural voices highlight each
+  sentence. The view follows along.
+- **Click any word.** The word panel gives its reading here, what it means in
+  this sentence, dictionary senses with examples, and audio. You can switch to
+  another word containing the same character.
+- **Read the English** sentence by sentence, matched to the Chinese. Click a
+  line to hear its sentence.
+- **Control playback.** Previous, next or replay a sentence; change the speed;
+  download the MP3.
 
-## Features
-- Standard yue-HK voices with synchronized token highlighting
-- High Quality Chirp3-HD yue-HK voices
-- Voice pinning stored in browser `localStorage`
-- Temp audio cleanup with TTL + file/size caps
-- Local dictionary data support via CC-CEDICT + CC-Canto source files
-- Dictionary term audio cache in `static/temp_audio/` (same cleanup guardrails)
+It runs as a desktop app on an Ubuntu/Debian laptop, and from source on a home
+server for use over the LAN. There is no account, database or cloud hosting.
 
-## Tech Stack
-- Python 3.12+
-- Flask + waitress (pure-Python WSGI server)
-- pywebview (desktop window, GTK + WebKit2GTK on Linux)
-- Google Cloud Text-to-Speech
-- Anthropic API (`anthropic` Python SDK) for translation
-- pycantonese (local Jyutping romanization)
+## Using it
 
-## Frontend Structure
-- `static/js/reader.js` (module orchestrator)
-- `static/js/reader/sync.js` (token timing + highlight sync)
-- `static/js/reader/voice.js` (voice mode/dropdown/pins)
-- `static/js/reader/dictionary.js` (lookup popover + term speak)
-- `static/js/reader/translation.js` (translation request/state)
+| Key | Does |
+|---|---|
+| Ctrl+Enter | Read the passage in the box |
+| Space | Play / pause |
+| ← / → | Previous / next sentence |
+| R | Replay this sentence |
+| [ / ] | Slower / faster |
+| W | Say the selected word again |
+| P | Play the passage from the selected word |
+| J | Show / hide Jyutping |
+| T | Show the English |
+| E / N | Edit the passage / start a new one |
+| Esc | Close the menu, or clear the selected word |
 
-Reader frontend uses ES modules (`<script type="module">` in `templates/reader.html`).
-
-## Laptop Desktop App
-Run the one-time installer:
+## Install on a laptop (desktop app)
 
 ```bash
 ./scripts/install_laptop.sh
 ```
 
-It will:
-1. Ensure Python 3.12+ is available.
-2. Install GTK/WebKit2GTK system dependencies.
-3. Create `.venv` and install dependencies.
-4. Create `.env` from `.env.example` if missing.
-5. Write a `.desktop` launcher ("Canto Reader") to your app menu.
+Then put your Anthropic key and Google Text-to-Speech credentials in `.env` and
+launch **Canto Reader** from the app menu. Full runbook: `docs/DEPLOY_LAPTOP.md`.
 
-Then fill in `.env` with your Anthropic API key and Google TTS credentials, and
-launch **Canto Reader** from the app menu. Closing the window stops the server
-and exits the process.
+### What the installer changes
 
-Full runbook: `docs/DEPLOY_LAPTOP.md`.
+| Change | Kind | Undone by `scripts/uninstall_laptop.sh` |
+|---|---|---|
+| System packages for the window (GTK, WebKit2GTK, build tools), only those missing | Shared with other software | Kept; the uninstaller prints the ones this install added and the `apt-get remove` command |
+| `.venv/` in the project folder | The app's | Removed, if the installer created it |
+| `data/dictionaries/*` (downloaded) | The app's | Removed |
+| `instance/cache/`, `static/temp_audio/` (made while running) | Cache | Removed |
+| `.env` (copied from `.env.example`, then holds your keys) | Your data | Kept; deleted with `--purge` |
+| `instance/webview_profile/` (the window's saved voice, speed, text) | Your data | Kept; deleted with `--purge` |
+| `~/.local/share/applications/canto-reader.desktop` (menu entry) | The app's | Removed, if it carries the installer's marker |
+| `instance/install/ledger` (what the installer did) | The app's | Removed |
 
-## Home Server (LAN-only)
-Run from source behind waitress + systemd, reachable at
-`http://<server-lan-ip>:8734`. Full runbook: `docs/DEPLOY_HOME_SERVER.md`.
+Nothing else outside the project folder is touched. To remove the program
+itself, delete the project folder after running the uninstaller. If the folder
+is deleted first, the only thing left is the menu entry; delete
+`~/.local/share/applications/canto-reader.desktop` by hand.
 
-> The app has no authentication, so keep it on the LAN only — do not forward
-> the port from your router.
+## Run on a home server (LAN only)
 
-## Manual Local Development
-1. Create venv and install deps:
+Runs from source behind waitress and systemd at `http://<server-lan-ip>:8734`.
+Runbook: `docs/DEPLOY_HOME_SERVER.md`. The app has no authentication, so keep
+it on the LAN; never forward the port.
+
+## Development
+
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+.venv/bin/python scripts/setup_dictionaries.py
+cp .env.example .env    # then fill in the keys
+set -a; . ./.env; set +a; .venv/bin/python -m waitress --host=127.0.0.1 --port=8734 app:app
 ```
 
-2. Create `.env` from `.env.example` and fill secrets.
+Tests (no network, no keys needed):
 
-3. Run app:
 ```bash
-set -a; source .env; set +a; .venv/bin/flask run
+.venv/bin/python -m unittest discover -s tests -t .
 ```
 
-Or use waitress directly:
-```bash
-.venv/bin/python -m waitress --host=127.0.0.1 --port=8734 --threads=4 app:app
-```
+## Documentation
 
-## Environment Variables
-Canonical variable reference:
-- `docs/ENVIRONMENT.md`
-
-Template for local env:
-- `.env.example`
-
-## Dictionary Mode Setup
-Dictionary mode expects local source files:
-- `data/dictionaries/cc-cedict.u8`
-- `data/dictionaries/cc-canto.u8`
-
-If files are missing, dictionary lookup returns `503` with a clear error while
-the rest of the app continues to work. Path overrides are available via:
-- `DICTIONARY_CC_CEDICT_PATH`
-- `DICTIONARY_CC_CANTO_PATH`
-
-Setup guide:
-- `docs/DICTIONARY_SETUP.md`
-
-## Important Operational Notes
-- High Quality voice mode uses provider text synthesis without SSML marks, so
-  sync highlighting is intentionally disabled.
-- Standard voice validation is fully local (no Google `list_voices` call);
-  only High Quality voice discovery uses the remote catalog with graceful
-  degradation to Standard voices when Google is unreachable.
-- Google HQ TTS can reject long sentences. The backend proactively chunks HQ
-  text and has bounded recursive split retries using:
-  - `HQ_TEXT_TARGET_MAX_BYTES`
-  - `HQ_TEXT_HARD_MAX_BYTES`
-  - `HQ_MAX_SPLIT_DEPTH`
-  - `HQ_MAX_TTS_CALLS`
-  - `HQ_MAX_SYNTHESIS_SECONDS` (total per-request time budget; controlled
-    `502` instead of occupying a Waitress thread for many minutes)
-  - `HQ_MAX_TRANSIENT_RETRIES` / `HQ_TRANSIENT_BACKOFF_SECONDS` (bounded
-    same-chunk retries for transient 429/5xx/timeout errors; every attempt
-    counts against the call and time budgets)
-- Translation retries transient Anthropic failures only (timeouts,
-  connection errors, 429/5xx; `TRANSLATION_MAX_RETRIES`); auth and validation
-  errors never retry. The reason for a failure is shown in the app.
-- `TEMP_AUDIO_DIR` must stay inside the app `static/` folder (default
-  `static/temp_audio`) so returned audio URLs remain servable; other values
-  are rejected with a clear error instead of a URL that would 404.
-- Keep these defaults unless you have measured evidence to change them.
-
-## Testing
-Run full suite:
-```bash
-.venv/bin/python -m unittest discover -s tests -p 'test*.py' -v
-```
+| | |
+|---|---|
+| `docs/ARCHITECTURE.md` | How a passage flows through the app, and why each tool was chosen |
+| `docs/DESIGN.md` | Interface decisions: layout, words, highlights |
+| `docs/DICTIONARY_SETUP.md` | The dictionary data, and fixing a wrong reading |
+| `docs/DICTIONARY_DATA_LICENSES.md` | Licences of the data |
+| `docs/ENVIRONMENT.md` | Every `.env` setting |
+| `docs/COST_CONSTRAINTS.md` | What costs money and how it's kept low |
+| `docs/DEPLOY_LAPTOP.md`, `docs/DEPLOY_HOME_SERVER.md` | Runbooks |

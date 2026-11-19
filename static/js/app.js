@@ -20,11 +20,13 @@ const readBtn = $("read-btn");
 
 // -- notices -----------------------------------------------------------------
 
-function notify(message) {
+// kind: "error" for something that went wrong, "info" for a heads-up.
+function notify(message, kind = "error") {
   if (!message) {
     $("notice").hidden = true;
     return;
   }
+  $("notice").dataset.kind = kind;
   $("notice-text").textContent = message;
   $("notice").hidden = false;
 }
@@ -142,7 +144,7 @@ async function read() {
   player.unload();
   setState("reading");
   if (passage.script === "simplified" || passage.script === "mixed") {
-    notify("This passage is in simplified characters. Jyutping and the dictionary use the traditional forms; you'll see what you pasted.");
+    notify("This passage uses simplified characters. Jyutping and the dictionary work from the traditional forms; the passage stays as you pasted it.", "info");
     setTimeout(() => notify(""), 6000);
   }
   loadSpeech({ autoplay: true });
@@ -163,6 +165,7 @@ async function loadSpeech({ autoplay = false, resumeSentence = false } = {}) {
     const speech = await postJSON("/api/speech", { text: passage.text, voice: voice.id, speed: player.speed }, { signal: speechRequest.signal });
     if (passage?.id !== forPassage) return;
     player.load(speech, passage);
+    $("passage").dataset.sync = speech.sync;
     $("time-total").title = speech.sync === "character" ? "Highlights each character" : "Highlights each sentence";
     if (resumeAt !== null) player.playSentence(resumeAt);
     else if (autoplay || wasPlaying) player.toggle();

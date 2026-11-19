@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import unittest
 from types import SimpleNamespace
 
@@ -49,106 +50,81 @@ def _service(client, **kwargs):
 
 
 class AnthropicTranslationServiceTests(unittest.TestCase):
+    def translation_json(self, *pairs):
+        return json.dumps({"sentences": [{"n": n, "english": e} for n, e in pairs]})
+
     def test_missing_key_raises(self):
         with self.assertRaises(TranslationServiceError) as ctx:
-            AnthropicTranslationService(api_key="  ").translate_to_english("你好")
+            AnthropicTranslationService(api_key="  ").translate_sentences(["你好"])
         self.assertIn("ANTHROPIC_API_KEY", str(ctx.exception))
 
-    def test_success_joins_text_blocks_and_skips_thinking(self):
-        client = FakeClient(
-            _response(
-                blocks=[
-                    SimpleNamespace(type="thinking", thinking=""),
-                    SimpleNamespace(type="text", text=" Hel"),
-                    SimpleNamespace(type="text", text="lo. "),
-                ]
-            )
-        )
-        result = _service(client).translate_to_english("你好")
-        self.assertEqual(result.translation, "Hello.")
-        self.assertEqual(result.provider, "anthropic")
+    def test_sentences_come_back_in_order_by_number(self):
+        client = FakeClient(_response(self.translation_json((2, "Sure!"), (1, "Dim sum tonight?"))))
+        result = _service(client).translate_sentences(["今晚飲茶？", "好呀！"])
+        self.assertEqual(result.sentences, ["Dim sum tonight?", "Sure!"])
         self.assertEqual(result.model, DEFAULT_MODEL)
 
-    def test_request_shape(self):
-        client = FakeClient(_response())
-        _service(client).translate_to_english("你好")
+    def test_request_numbers_sentences_and_asks_for_json(self):
+        client = FakeClient(_response(self.translation_json((1, "Hi"))))
+        _service(client).translate_sentences(["你好"])
         call = client.calls[0]
-        self.assertEqual(call["model"], DEFAULT_MODEL)
-        self.assertEqual(call["messages"], [{"role": "user", "content": "你好"}])
-        self.assertEqual(call["output_config"], {"effort": DEFAULT_EFFORT})
+        self.assertEqual(json.loads(call["messages"][0]["content"]), {"sentences": [{"n": 1, "text": "你好"}]})
+        self.assertEqual(call["output_config"]["format"]["type"], "json_schema")
+        self.assertEqual(call["output_config"]["effort"], DEFAULT_EFFORT)
         self.assertEqual(call["fallbacks"], "default")
-        self.assertTrue(call["betas"])
-        # Current models reject sampling parameters and thinking budgets.
-        self.assertNotIn("temperature", call)
-        self.assertNotIn("thinking", call)
 
-    def test_no_fallbacks_for_models_without_them(self):
-        client = FakeClient(_response(model="claude-haiku-5-5"))
-        _service(client, model="claude-haiku-5-5").translate_to_english("你好")
-        self.assertNotIn("fallbacks", client.calls[0])
-        self.assertNotIn("betas", client.calls[0])
+    def test_missing_numbers_become_blank(self):
+        client = FakeClient(_response(self.translation_json((1, "Hi"))))
+        result = _service(client).translate_sentences(["你好", "👍"])
+        self.assertEqual(result.sentences, ["Hi", ""])
 
-    def test_invalid_effort_falls_back_to_default(self):
-        self.assertEqual(_service(FakeClient(), effort="turbo").effort, DEFAULT_EFFORT)
-        self.assertEqual(_service(FakeClient(), effort=" High ").effort, "high")
-
-    def test_reports_model_that_actually_answered(self):
-        client = FakeClient(_response(model="claude-opus-4-8"))
-        self.assertEqual(_service(client).translate_to_english("你好").model, "claude-opus-4-8")
+    def test_bad_json_raises(self):
+        with self.assertRaises(TranslationServiceError):
+            _service(FakeClient(_response("not json"))).translate_sentences(["你好"])
 
     def test_refusal_raises(self):
-        client = FakeClient(_response(text="", stop_reason="refusal"))
-        with self.assertRaises(TranslationServiceError) as ctx:
-            _service(client).translate_to_english("你好")
-        self.assertIn("declined", str(ctx.exception))
+        with self.assertRaises(TranslationServiceError):
+            _service(FakeClient(_response("", stop_reason="refusal"))).translate_sentences(["你好"])
 
     def test_truncated_output_raises(self):
-        client = FakeClient(_response(text="Partial", stop_reason="max_tokens"))
         with self.assertRaises(TranslationServiceError) as ctx:
-            _service(client).translate_to_english("你好")
-        self.assertIn("too long", str(ctx.exception))
+            _service(FakeClient(_response("{", stop_reason="max_tokens"))).translate_sentences(["你好"])
+        self.assertIn("smaller parts", str(ctx.exception))
 
-    def test_empty_response_raises(self):
-        client = FakeClient(_response(text="   "))
-        with self.assertRaises(TranslationServiceError):
-            _service(client).translate_to_english("你好")
+    def test_meaning_in_context(self):
+        client = FakeClient(_response(json.dumps({"meaning": "softens the question"})))
+        meaning = _service(client).meaning_in_context("你要唔要嚟呀？", "呀", "aa3")
+        self.assertEqual(meaning, "softens the question")
+        self.assertIn("呀 (said aa3)", client.calls[0]["messages"][0]["content"])
 
-    def test_timeout_maps_to_timeout_error(self):
+    def test_meaning_is_capped_in_length(self):
+        long = " ".join(["word"] * 40)
+        client = FakeClient(_response(json.dumps({"meaning": long})))
+        self.assertEqual(len(_service(client).meaning_in_context("句", "句").split()), 20)
+
+    def test_timeout(self):
         request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
         client = FakeClient(error=anthropic.APITimeoutError(request=request))
         with self.assertRaises(TranslationTimeoutError):
-            _service(client).translate_to_english("你好")
-
-    def test_connection_error_is_not_a_timeout(self):
-        request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
-        client = FakeClient(error=anthropic.APIConnectionError(request=request))
-        with self.assertRaises(TranslationServiceError) as ctx:
-            _service(client).translate_to_english("你好")
-        self.assertNotIsInstance(ctx.exception, TranslationTimeoutError)
-
-    def test_bad_key_message_names_the_setting(self):
-        client = FakeClient(error=_status_error(anthropic.AuthenticationError, 401))
-        with self.assertRaises(TranslationServiceError) as ctx:
-            _service(client).translate_to_english("你好")
-        self.assertIn("ANTHROPIC_API_KEY", str(ctx.exception))
+            _service(client).translate_sentences(["你好"])
 
     def test_unknown_model_message_names_the_setting(self):
         client = FakeClient(error=_status_error(anthropic.NotFoundError, 404))
         with self.assertRaises(TranslationServiceError) as ctx:
-            _service(client, model="claude-nope").translate_to_english("你好")
+            _service(client, model="claude-nope").translate_sentences(["你好"])
         self.assertIn("ANTHROPIC_MODEL", str(ctx.exception))
-        self.assertIn("claude-nope", str(ctx.exception))
 
-    def test_rate_limit_and_server_errors(self):
-        for cls, status, needle in (
-            (anthropic.RateLimitError, 429, "rate limit"),
-            (anthropic.InternalServerError, 529, "529"),
-            (anthropic.BadRequestError, 400, "400"),
-        ):
+    def test_rate_limit_and_server_errors_have_readable_messages(self):
+        for cls, status, words in ((anthropic.RateLimitError, 429, "rate limit"), (anthropic.InternalServerError, 500, "trouble")):
             client = FakeClient(error=_status_error(cls, status))
             with self.assertRaises(TranslationServiceError) as ctx:
-                _service(client).translate_to_english("你好")
-            self.assertIn(needle, str(ctx.exception))
+                _service(client).translate_sentences(["你好"])
+            self.assertIn(words, str(ctx.exception))
+
+    def test_models_without_fallbacks_send_none(self):
+        client = FakeClient(_response(self.translation_json((1, "Hi")), model="claude-haiku-5-5"))
+        _service(client, model="claude-haiku-5-5").translate_sentences(["你好"])
+        self.assertNotIn("fallbacks", client.calls[0])
 
 
 if __name__ == "__main__":

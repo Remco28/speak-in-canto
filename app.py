@@ -64,12 +64,14 @@ def create_app(services: Services | None = None) -> Flask:
                 data / "cc-canto.u8",
                 data / "cc-cedict-canto-readings.u8",
                 data / "wordshk.csv",
+                cache_dir=cache / "lexicon",
             ),
             voice=voice,
             speech=SpeechService(voice, PieceCache(cache / "speech", max_bytes=int(app.config["SPEECH_CACHE_BYTES"]))),
             config=app.config,
         )
-        services.lexicon.warm()
+        if not os.getenv("CANTO_NO_WARM"):
+            services.lexicon.warm()
     app.extensions["canto"] = services
 
     app.register_blueprint(api)

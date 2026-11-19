@@ -49,16 +49,16 @@ Copy your Google service-account JSON to
 `/opt/canto-reader/secrets/gcp-sa.json`, or use `GCP_SERVICE_ACCOUNT_JSON`
 inline instead of the file path.
 
-## 4. Dictionary data (optional)
+## 4. Dictionary data
 
 ```bash
-.venv/bin/python scripts/prepare_dictionary_data.py \
-  --cedict /path/to/cc-cedict.u8 \
-  --cccanto /path/to/cc-canto.u8
+.venv/bin/python scripts/setup_dictionaries.py
 ```
 
-Default paths point at `data/dictionaries/…` relative to the repo — no override
-needed if you use the helper script.
+It downloads CC-CEDICT, CC-Canto, the Jyutping readings for CC-CEDICT and
+words.hk into `data/dictionaries/`, and builds the word list used to split
+sentences into words. Run it again any time to refresh the data, then restart
+the service.
 
 ## 5. systemd unit
 

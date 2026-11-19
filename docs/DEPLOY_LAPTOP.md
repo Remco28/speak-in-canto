@@ -20,8 +20,12 @@ The script:
    `gir1.2-webkit2-4.1` on Ubuntu 24.04+ and `gir1.2-webkit2-4.0` on 22.04.
 3. Creates `.venv` and installs `requirements-desktop.txt`.
 4. Creates `.env` from `.env.example` if missing.
-5. Writes a `.desktop` entry to `~/.local/share/applications/canto-reader.desktop`
+5. Downloads the dictionary data (`scripts/setup_dictionaries.py`).
+6. Writes a `.desktop` entry to `~/.local/share/applications/canto-reader.desktop`
    with the app icon.
+
+Each change is recorded in `instance/install/ledger` so the uninstaller can undo
+exactly that. Running the installer again is safe.
 
 ## Configure secrets
 
@@ -32,17 +36,29 @@ Edit `.env`:
     JSON into `secrets/gcp-sa.json`), or
   - `GCP_SERVICE_ACCOUNT_JSON=<single-line JSON>`.
 
-Without Google credentials, TTS calls fail while the dictionary and UI still work.
+Without Google credentials, reading aloud is off; the dictionary, Jyutping and
+English still work. Without the Anthropic key, the English and the "In this
+sentence" meanings are off.
 
-## Dictionary data (optional)
+## Dictionary data
+
+The installer downloads it. To refresh it later:
 
 ```bash
-.venv/bin/python scripts/prepare_dictionary_data.py \
-  --cedict /path/to/cc-cedict.u8 \
-  --cccanto /path/to/cc-canto.u8
+.venv/bin/python scripts/setup_dictionaries.py
 ```
 
 See `docs/DICTIONARY_SETUP.md`.
+
+## Uninstall
+
+```bash
+./scripts/uninstall_laptop.sh          # keeps .env and saved settings
+./scripts/uninstall_laptop.sh --purge  # deletes those too
+```
+
+It removes only what the installer recorded in `instance/install/ledger`; see
+"What the installer changes" in the README.
 
 ## Launch
 

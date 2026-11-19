@@ -276,28 +276,47 @@ def word_speak():
     traditional = analysis.word_text(start, end, analysis_form=True)
     jyutping = analysis.word_jyutping(start, end)
     store = _store()
-    key = hashlib.sha256(f"word|{voice.id}|{traditional}|{jyutping}".encode()).hexdigest()[:32]
+    key = hashlib.sha256(f"word2|{voice.id}|{traditional}|{jyutping}".encode()).hexdigest()[:32]
     cached = store.get_audio_by_key(key, prefix="word")
     if cached:
         return jsonify({"audio_url": cached.url})
+    all_han = bool(jyutping) and all(t.kind == "han" for t in analysis.tokens[start:end])
+    speaker = voice
+    if voice.family == "natural" and all_han and end - start == 1 and _has_several_readings(traditional):
+        # Natural voices can't be told how to say a character, and alone a
+        # character like 會 or 行 may come out with the wrong reading. A clear
+        # voice of the same kind says it exactly as this sentence does.
+        speaker = _clear_voice_like(voice) or voice
     try:
-        if voice.family == "clear" and jyutping and all(t.kind == "han" for t in analysis.tokens[start:end]):
-            # Clear voices accept a Jyutping pronunciation, so a word with two
-            # readings (會 wui5 / wui2) is said the way this sentence says it.
+        if speaker.family == "clear" and all_han:
             ssml = f'<speak><phoneme alphabet="jyutping" ph="{escape(jyutping)}">{escape(traditional)}</phoneme></speak>'
             try:
-                audio, _ = s.voice.synthesize_ssml(ssml, voice.id, 0.9)
+                audio, _ = s.voice.synthesize_ssml(ssml, speaker.id, 0.9)
             except SpeechError:
-                audio, _ = s.voice.synthesize_ssml(f"<speak>{escape(traditional)}</speak>", voice.id, 0.9)
-        elif voice.family == "clear":
-            audio, _ = s.voice.synthesize_ssml(f"<speak>{escape(written)}</speak>", voice.id, 0.9)
+                audio, _ = s.voice.synthesize_ssml(f"<speak>{escape(traditional)}</speak>", speaker.id, 0.9)
+        elif speaker.family == "clear":
+            audio, _ = s.voice.synthesize_ssml(f"<speak>{escape(written)}</speak>", speaker.id, 0.9)
         else:
-            audio = s.voice.synthesize_text(traditional, voice.id, 0.9)
+            audio = s.voice.synthesize_text(traditional, speaker.id, 0.9)
     except SpeechError as exc:
         return error(str(exc), 502)
     cleanup_audio_store(current_app, store)
     stored = store.save_audio_with_key(audio, cache_key=key, prefix="word")
     return jsonify({"audio_url": stored.url})
+
+
+def _has_several_readings(word: str) -> bool:
+    try:
+        lexicon = services().lexicon.get()
+    except LexiconUnavailable:
+        return True
+    readings = {e.jyutping for form in lookup_forms(word) for e in lexicon.entries(form) if e.jyutping}
+    return len(readings) > 1
+
+
+def _clear_voice_like(voice):
+    clear = [v for v in services().voice.voices() if v.family == "clear"]
+    return next((v for v in clear if v.gender == voice.gender), clear[0] if clear else None)
 
 
 # -- English -----------------------------------------------------------------
