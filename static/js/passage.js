@@ -4,6 +4,8 @@
 import { el } from "./util.js";
 
 export function createPassageView({ container, scroller, onWordClick, onFollowChange = () => {} }) {
+  // onFollowChange(showButton, direction): whether to offer "Back to the
+  // spoken line", and whether that line is "up" or "down" from the view.
   let analysis = null;
   let cells = [];        // token index -> {cell, ch, syl} elements
   let words = [];        // word index -> word element
@@ -23,10 +25,24 @@ export function createPassageView({ container, scroller, onWordClick, onFollowCh
   }
 
   function setFollowing(on) {
-    if (following === on) return;
     following = on;
-    onFollowChange(on);
+    updateFollowButton();
   }
+
+  // The button shows only while not following and the spoken line is out of
+  // sight, and points towards it.
+  function updateFollowButton() {
+    if (following || !speakingTarget) {
+      onFollowChange(false, null);
+      return;
+    }
+    const box = speakingTarget.getBoundingClientRect();
+    const view = scroller.getBoundingClientRect();
+    if (box.bottom < view.top) onFollowChange(true, "up");
+    else if (box.top > view.bottom) onFollowChange(true, "down");
+    else onFollowChange(false, null);
+  }
+  scroller.addEventListener("scroll", () => { if (!following) updateFollowButton(); }, { passive: true });
 
   const userScrolled = () => {
     if (performance.now() < programmaticUntil || speakingTarget === null) return;
@@ -169,6 +185,7 @@ export function createPassageView({ container, scroller, onWordClick, onFollowCh
     }
     speakingTarget = tokenIndex !== null ? cells[tokenIndex]?.cell : sentenceIndex !== null ? sentences[sentenceIndex]?.[0] : null;
     if (speakingTarget && following) follow(speakingTarget);
+    else updateFollowButton();
   }
 
   function follow(target, force = false) {

@@ -34,6 +34,7 @@ export function createPlayer({ audio, ui, onPosition, onStateChange, onNavigate 
     ui.faster.disabled = speed >= SPEED_MAX;
     audio.playbackRate = speed / synthesizedRate;
     store.set("speed", speed);
+    if (ui.download.getAttribute("href")) ui.download.title = `Download MP3 (${speed.toFixed(1)}× speed)`;
   }
 
   function load(speech, analysis) {
@@ -47,7 +48,7 @@ export function createPlayer({ audio, ui, onPosition, onStateChange, onNavigate 
     audio.playbackRate = speed / synthesizedRate;
     ui.download.href = speech.audio_url;
     ui.download.setAttribute("download", speech.download_name || "canto-reader.mp3");
-    ui.download.title = `Download MP3 (${synthesizedRate.toFixed(1)}× speed)`;
+    ui.download.title = `Download MP3 (${speed.toFixed(1)}× speed)`;
     ui.download.removeAttribute("aria-disabled");
     ui.download.tabIndex = 0;
     setControlsEnabled(true);
@@ -84,6 +85,10 @@ export function createPlayer({ audio, ui, onPosition, onStateChange, onNavigate 
     const on = enabled && !suspended && !preparing;
     for (const control of [ui.prev, ui.next, ui.replay, ui.seek]) control.disabled = !on;
     ui.play.disabled = suspended || preparing || (!enabled && !retry);
+    const downloadable = on && Boolean(ui.download.getAttribute("href"));
+    if (downloadable) ui.download.removeAttribute("aria-disabled");
+    else ui.download.setAttribute("aria-disabled", "true");
+    ui.download.tabIndex = downloadable ? 0 : -1;
   }
 
   // While audio is being made the play button shows a spinner; if making it
@@ -228,26 +233,31 @@ export function createPlayer({ audio, ui, onPosition, onStateChange, onNavigate 
     seekTo(s.start + 0.001, { until: s.end });
   }
 
-  function playSentence(index, { andPlay = true } = {}) {
+  // only: stop at the end of the sentence (a sentence-specific action).
+  function playSentence(index, { andPlay = true, only = false } = {}) {
     const s = sentenceTimes[index];
     onNavigate();
-    if (s) seekTo(s.start + 0.001, { andPlay });
+    if (s) seekTo(s.start + 0.001, { andPlay, until: only ? s.end : null });
   }
 
-  function playFromToken(tokenIndex) {
+  // From this character to the end, using character times within its own
+  // sentence only; with sentence timing (or none for this character), the
+  // whole sentence. sentenceOnly stops at the sentence's end.
+  function playFromToken(tokenIndex, { sentenceOnly = false } = {}) {
     onNavigate();
-    if (sync === "character" && tokenTimes.length) {
-      // The first timed token at or after this one.
+    const sentence = tokenSentence[tokenIndex] ?? 0;
+    const bounds = sentenceTimes[sentence];
+    if (sync === "character" && tokenTimes.length && !sentenceOnly) {
       let best = null;
       for (const entry of tokenTimes) {
-        if (entry.token >= tokenIndex && (best === null || entry.token < best.token)) best = entry;
+        if (entry.token >= tokenIndex && tokenSentence[entry.token] === sentence && (best === null || entry.token < best.token)) best = entry;
       }
       if (best) {
         seekTo(best.t);
         return;
       }
     }
-    playSentence(tokenSentence[tokenIndex] ?? 0);
+    if (bounds) seekTo(bounds.start + 0.001, { until: sentenceOnly ? bounds.end : null });
   }
 
   audio.addEventListener("play", () => { startLoop(); onStateChange(true); });

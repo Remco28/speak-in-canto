@@ -30,9 +30,9 @@ server for use over the LAN. There is no account, database or cloud hosting.
 | R | Replay this sentence |
 | [ / ] | Slower / faster |
 | W | Say the selected word again |
-| P | Play the passage from the selected word |
+| P | Play from the selected word (clear voices), or its sentence (natural voices) |
 | J | Show / hide Jyutping |
-| T | Show the English |
+| T | Show or hide the English |
 | E / N | Edit the passage / start a new one |
 | Esc | Close the menu, or clear the selected word |
 

@@ -18,6 +18,9 @@ export function createEnglishPanel({ body, button, getPassage, onSentenceClick }
     button.disabled = false;
     button.hidden = false;
     selected = null;
+    shown = false;
+    body.hidden = false;
+    button.querySelector("span").textContent = "Show English";
     body.closest(".panel").classList.remove("loaded");
     body.replaceChildren(el("p", { class: "empty-hint", text: "The English appears here, sentence by sentence." }));
   }
@@ -34,8 +37,7 @@ export function createEnglishPanel({ body, button, getPassage, onSentenceClick }
       if (getPassage()?.id !== passage.id) return;
       loadedFor = passage.id;
       render(data);
-      button.hidden = true;
-      body.closest(".panel").classList.add("loaded");
+      setShown(true);
       if (document.activeElement === button || document.activeElement === document.body) items.find(Boolean)?.focus();
     } catch (err) {
       if (err.name === "AbortError") return;
@@ -90,7 +92,27 @@ export function createEnglishPanel({ body, button, getPassage, onSentenceClick }
     }
   }
 
-  button.addEventListener("click", load);
+  // Once loaded, the button hides and shows the English again.
+  let shown = false;
+  function setShown(on) {
+    shown = on;
+    const panel = body.closest(".panel");
+    panel.classList.toggle("loaded", on);
+    body.hidden = !on && loadedFor !== null;
+    button.hidden = false;
+    button.disabled = false;
+    button.querySelector("span").textContent = on ? "Hide" : "Show English";
+    button.title = on ? "Hide the English (T)" : "Show English (T)";
+  }
 
-  return { reset, load, setSpeaking, setSelected, get loaded() { return loadedFor !== null; } };
+  function toggle() {
+    const passage = getPassage();
+    if (!passage) return;
+    if (loadedFor !== passage.id) load();
+    else setShown(!shown);
+  }
+
+  button.addEventListener("click", toggle);
+
+  return { reset, load, toggle, setSpeaking, setSelected, get loaded() { return loadedFor !== null; } };
 }

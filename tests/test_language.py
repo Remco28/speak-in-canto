@@ -5,15 +5,27 @@ import unittest
 from pathlib import Path
 
 from services.lexicon import clean_sense, load_lexicon, normalize_jyutping, parse_wordshk_entry
-from services.text_analysis import Analyzer, lookup_forms, normalize, tokenize
+from services.text_analysis import Analyzer, lookup_forms, normalize, number_jyutping, tokenize
 from services.word_lookup import readings_for
 from tests.fakes import ROOT, write_dictionary
 
-SEGMENTER = ROOT / "data" / "dictionaries" / "segmenter-words.txt"
+DATA = ROOT / "data" / "dictionaries"
+SEGMENTER = DATA / "segmenter-words.txt"
+HAS_DATA = (DATA / "cc-cedict.u8").exists() and (DATA / "cc-canto.u8").exists()
 
 
 def analyzer(directory: Path) -> Analyzer:
-    return Analyzer(segmenter_words=SEGMENTER, overrides_path=ROOT / "data" / "overrides.tsv", cache_dir=directory / "cache")
+    """The real dictionary when it is installed (the app always has it)."""
+    provider = None
+    if HAS_DATA:
+        from services.lexicon import LexiconStore
+
+        store = LexiconStore(
+            DATA / "cc-cedict.u8", DATA / "cc-canto.u8", DATA / "cc-cedict-canto-readings.u8",
+            DATA / "wordshk.csv", cache_dir=ROOT / "instance" / "cache" / "lexicon",
+        )
+        provider = store.ready
+    return Analyzer(segmenter_words=SEGMENTER, overrides_path=ROOT / "data" / "overrides.tsv", cache_dir=directory / "cache", lexicon_provider=provider)
 
 
 class TokenizeTests(unittest.TestCase):
@@ -30,6 +42,19 @@ class TokenizeTests(unittest.TestCase):
     def test_quantities_times_and_clusters_stay_whole(self):
         texts = [t.text for t in tokenize("1,000克 3:30 180°C ３．５ café 🇭🇰 1️⃣ Wi-Fi 15-20") if t.kind != "space"]
         self.assertEqual(texts, ["1,000", "克", "3:30", "180°C", "３．５", "café", "🇭🇰", "1️⃣", "Wi-Fi", "15-20"])
+
+    def test_recipe_and_chat_notation(self):
+        texts = [t.text for t in tokenize("加1/2茶匙 減至-5°C HK$29.90 3，5 @May 15-20") if t.kind not in ("space", "han")]
+        self.assertEqual(texts, ["1/2", "-5°C", "HK$29.90", "3", "，", "5", "@May", "15-20"])
+
+    def test_numbers_are_read_in_cantonese(self):
+        self.assertEqual(number_jyutping("25"), "ji6 sap6 ng5")
+        self.assertEqual(number_jyutping("12"), "sap6 ji6")
+        self.assertEqual(number_jyutping("2", before_measure=True), "loeng5")
+        self.assertEqual(number_jyutping("105"), "jat1 baak3 ling4 ng5")
+        self.assertEqual(number_jyutping("2.5"), "ji6 dim2 ng5")
+        self.assertEqual(number_jyutping("1,000"), "jat1 cin1")
+        self.assertEqual(number_jyutping("abc"), "")
 
     def test_offsets_point_into_the_text(self):
         text = "我哋 OK，好呀"
@@ -82,6 +107,10 @@ class AnalyzerTests(unittest.TestCase):
         sentences = ["".join(t.text for t in analysis.tokens[a:b]) for a, b in analysis.sentences]
         self.assertEqual(sentences, ["阿媽：飲茶OK？", "細佬：好呀！👍🏻", "記得「早啲」。", "好。"])
 
+    def test_titles_do_not_end_sentences(self):
+        analysis = self.analyzer.analyze("Dr. Lee 到咗。")
+        self.assertEqual(len(analysis.sentences), 1)
+
     def test_a_plain_period_ends_a_chat_sentence_but_not_a_number(self):
         analysis = self.analyzer.analyze("我去啦.你呢？食2.5粒。")
         sentences = ["".join(t.text for t in analysis.tokens[a:b]) for a, b in analysis.sentences]
@@ -91,10 +120,23 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(self.jyutping("我會長高"), "ngo5 wui5 zoeng2 gou1")
 
     def test_cantonese_characters_that_look_simplified_are_left_alone(self):
-        analysis = self.analyzer.analyze("佢過嚟睇吓")
-        self.assertEqual(analysis.script, "traditional")
-        self.assertEqual([t.analysis for t in analysis.tokens][-1], "吓")
+        for text, char in (("佢過嚟睇吓", "吓"), ("佢食晒喇", "晒"), ("郁手", "郁")):
+            analysis = self.analyzer.analyze(text)
+            self.assertEqual(analysis.script, "traditional", text)
+            self.assertIn(char, [t.analysis for t in analysis.tokens])
 
+    @unittest.skipUnless(HAS_DATA, "dictionary data not installed")
+    def test_mixed_text_converts_by_word(self):
+        analysis = self.analyzer.analyze("我個頭发未乾")
+        self.assertEqual("".join(t.analysis for t in analysis.tokens), "我個頭髮未乾")
+
+    @unittest.skipUnless(HAS_DATA, "dictionary data not installed")
+    def test_words_split_on_standard_spellings(self):
+        analysis = self.analyzer.analyze("我想买方便面")
+        words = ["".join(t.text for t in analysis.tokens[w.start:w.end]) for w in analysis.words]
+        self.assertIn("方便面", words)
+
+    @unittest.skipUnless(HAS_DATA, "dictionary data not installed")
     def test_a_lone_simplified_character_in_traditional_text_is_converted(self):
         analysis = self.analyzer.analyze("呢個係頭发")
         self.assertEqual(analysis.tokens[-1].analysis, "髮")
@@ -205,7 +247,7 @@ class WordLookupTests(unittest.TestCase):
 
     def test_duplicate_senses_merge(self):
         senses = [s.text.lower() for r in readings_for(self.lexicon, "蝦", "haa1") for s in r.senses]
-        self.assertEqual(senses.count("shrimp"), 1)
+        self.assertEqual(sum("shrimp" in s for s in senses), 1)
 
 
 if __name__ == "__main__":

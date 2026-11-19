@@ -32,6 +32,9 @@ READINGS_URL = "https://cantonese.org/cccedict-canto-readings-150923.zip"
 WORDSHK_FORM_URL = "https://words.hk/faiman/request_data/"
 WORDSHK_FREQ_URL = "https://words.hk/faiman/analysis/existingwordcount.csv"
 USER_AGENT = "CantoReader-setup/1.0 (personal, non-commercial)"
+# Bump when the way the word list is built changes; the app warns when the
+# installed data is older, so a rerun is never silently skipped.
+DATA_VERSION = 3
 
 FILES = {
     "cedict": "cc-cedict.u8",
@@ -101,43 +104,87 @@ def build_segmenter_words() -> int:
                 if len(row) == 2 and row[1].isdigit():
                     freq[row[0]] = int(row[1])
 
+    import opencc  # noqa: PLC0415
+
+    # jieba's own list is in simplified characters. Add a Hong Kong
+    # traditional copy, or traditional single characters (買) would have no
+    # frequency and jieba could not leave them on their own (買方便麵 would
+    # come out 買方｜便｜麵).
+    to_hk = opencc.OpenCC("s2hk")
     merged: dict[str, int] = {}
     with open(Path(jieba.__file__).parent / "dict.txt", encoding="utf-8") as handle:
         for line in handle:
             parts = line.split()
             if len(parts) >= 2 and parts[1].isdigit():
-                merged[parts[0]] = int(parts[1])
+                count = int(parts[1])
+                merged[parts[0]] = max(merged.get(parts[0], 0), count)
+                hk = to_hk.convert(parts[0])
+                if hk != parts[0]:
+                    merged[hk] = max(merged.get(hk, 0), count)
 
-    def add(word: str) -> None:
-        # Dictionaries also list whole phrases (得閒飲茶, 食咗飯未呀). As words
-        # for splitting they swallow the words inside them, so a click on 咗
-        # would select the phrase. Keep long entries only when jieba already
-        # knows them as words (idioms) or words.hk sees them often.
-        if len(word) < 2 or re.search(r"[\s*，,·、。!！?？]", word):
-            return
-        if len(word) >= 4 and word not in merged and freq.get(word, 0) < 20:
-            return
-        merged[word] = max(merged.get(word, 0), freq.get(word, 0) * 50, 50)
-
+    # Collect every headword first, with where it came from.
     line_re = re.compile(r"^(\S+)\s+\S+\s+\[")
+    sources: dict[str, set[str]] = {}
     for name in ("cedict", "canto"):
         with (OUT / FILES[name]).open(encoding="utf-8") as handle:
             for line in handle:
                 match = line_re.match(line)
                 if match:
-                    add(match.group(1))
+                    sources.setdefault(match.group(1), set()).add(name)
     wordshk = OUT / FILES["wordshk"]
     if wordshk.exists():
         with wordshk.open(encoding="utf-8") as handle:
             for row in csv.reader(handle):
                 if len(row) == 6 and row[0].isdigit():
                     for head in row[1].split(","):
-                        add(head.split(":")[0])
+                        sources.setdefault(head.split(":")[0], set()).add("wordshk")
+
+    known = {w for w in sources if len(w) >= 2} | set(merged)
+    particles = set("咗未呀啦喇嘅咩呢㗎吖囉噃喎嘛")
+
+    def splits_into_words(word: str) -> bool:
+        """True if the word is wholly made of shorter dictionary words of two
+        or more characters (得閒飲茶 = 得閒 + 飲茶)."""
+        n = len(word)
+        ok = [False] * (n + 1)
+        ok[0] = True
+        for i in range(n):
+            if not ok[i]:
+                continue
+            for j in range(i + 2, n + (0 if i == 0 else 1)):
+                if ok[j] is False and word[i:j] in known:
+                    ok[j] = True
+        return ok[n]
+
+    def keep(word: str) -> bool:
+        # Dictionaries also list whole phrases (得閒飲茶, 食咗飯未呀). As words
+        # for splitting they swallow the words inside them, so a click on 咗
+        # would select the phrase. Long entries stay when jieba already knows
+        # them, when CC-CEDICT lists them (mostly idioms), when words.hk sees
+        # them often, or when they don't break into shorter words and carry
+        # no sentence particle (好食懶飛).
+        if len(word) < 4 or word in merged or "cedict" in sources.get(word, ()) or freq.get(word, 0) >= 20:
+            return True
+        if any(c in particles for c in word):
+            return False
+        return not splits_into_words(word)
+
+    for word in sources:
+        if re.search(r"[\s*，,·、。!！?？]", word):
+            continue
+        if len(word) == 1:
+            # Every dictionary character can stand alone as a word.
+            merged[word] = max(merged.get(word, 0), freq.get(word, 0) * 50, 500)
+            continue
+        if not keep(word):
+            continue
+        merged[word] = max(merged.get(word, 0), freq.get(word, 0) * 50, 50)
 
     path = OUT / FILES["segmenter"]
     with path.open("w", encoding="utf-8") as handle:
         for word, count in merged.items():
             handle.write(f"{word} {count}\n")
+    (OUT / "DATA_VERSION").write_text(f"{DATA_VERSION}\n", encoding="utf-8")
     return len(merged)
 
 

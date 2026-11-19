@@ -76,6 +76,8 @@ def readings_for(lexicon: Lexicon, word: str, context_jyutping: str = "") -> lis
 
     readings = [groups[k] for k in order]
     for reading in readings:
+        reading.senses = _drop_subsumed(reading.senses)
+    for reading in readings:
         reading.senses.sort(key=lambda s: is_low_value_sense(s.text))  # stable: useful senses first
     readings.sort(key=_reading_rank)
     return readings
@@ -139,6 +141,19 @@ def _normalize(jyutping: str) -> str:
 
 
 _LABEL_RE = re.compile(r"^\((?:verb|noun|adjective|adverb|classifier|particle|interjection|pronoun|cantonese|slang|colloquial)\)\s*", re.I)
+
+
+def _drop_subsumed(senses: list[Sense]) -> list[Sense]:
+    """'handleless cup' adds nothing next to 'handleless cup; goblet'."""
+    parts = [{_fold(p) for p in re.split(r"[;；]", s.text)} for s in senses]
+    keep = []
+    for i, sense in enumerate(senses):
+        mine = _fold(sense.text)
+        # Drop a sense only if it is a whole item of a longer sense's list.
+        if mine and any(j != i and len(parts[j]) > 1 and mine in parts[j] for j in range(len(senses))):
+            continue
+        keep.append(sense)
+    return keep
 
 
 def _fold(text: str) -> str:

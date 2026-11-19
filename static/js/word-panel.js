@@ -27,16 +27,20 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
     controller?.abort();
     controller = new AbortController();
     const signal = controller.signal;
-    body.replaceChildren(el("p", { class: "status-line" }, icon("loader-circle", "spin"), "Looking up…"));
+    // Keep the previous word visible, dimmed, until the new one arrives.
+    if (lastData) body.classList.add("loading");
+    else body.replaceChildren(el("p", { class: "status-line" }, icon("loader-circle", "spin"), "Looking up…"));
 
     let data;
     try {
       data = await postJSON("/api/word", { text: passage.text, start, end, anchor }, { signal });
     } catch (err) {
       if (err.name === "AbortError") return;
+      body.classList.remove("loading");
       body.replaceChildren(el("p", { class: "error-line", text: err.message }));
       return;
     }
+    body.classList.remove("loading");
     lastData = data;
     render(data);
     if (speak) speakWord(data);
@@ -63,11 +67,12 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
       el("div", { class: "word-head" },
         el("span", { class: "word-hanzi", lang: "zh-HK", text: data.written }),
         speakBtn,
-        el("span", { class: "spacer" }),
+      ),
+      el("div", { class: "word-subhead" },
+        data.jyutping ? el("span", { class: "word-jyutping", lang: "yue-Latn", text: data.jyutping }) : el("span"),
         playBtn,
       ),
     ];
-    if (data.jyutping) parts.push(el("div", { class: "word-jyutping", lang: "yue-Latn", text: data.jyutping }));
     if (data.traditional && data.traditional !== data.written) {
       parts.push(el("div", { class: "word-written" },
         el("span", { class: "caption", text: "Traditional form " }),
@@ -102,9 +107,9 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
     });
 
     if (data.other_forms?.length) {
-      parts.push(el("div", { class: "word-others" },
+      parts.push(el("div", { class: "word-others", id: "other-forms" },
         el("span", { class: "caption", text: `The simplified ${data.written} can also stand for` }),
-        el("ul", { class: "word-parts" }, data.other_forms.map((form) => el("li", {},
+        el("ul", { class: "word-parts" }, data.other_forms.map((form) => el("li", { "data-form": form.form },
           el("span", { lang: "zh-HK", class: "part-hanzi", text: form.form }),
           el("span", { class: "part-jyutping", lang: "yue-Latn", text: form.jyutping }),
           el("span", { text: form.senses.join("; ") }),
@@ -126,10 +131,13 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
 
   function readingBlock(reading, showHead, first) {
     const pos = [...new Set(reading.senses.map((s) => s.pos).filter(Boolean))].join(", ");
-    const block = el("div", { class: "reading", "data-first": first ? "true" : null });
+    const block = el("div", { class: "reading", "data-first": first ? "true" : null, "data-reading": reading.jyutping || "" });
+    // A reading with no Jyutping always says so: the definition is attested,
+    // the pronunciation above the passage is the analysis's, not the dictionary's.
+    if (!reading.jyutping) showHead = true;
     if (showHead || pos) {
       block.appendChild(el("div", { class: "reading-head" },
-        showHead ? el("span", { class: "reading-jyutping", lang: "yue-Latn", text: reading.jyutping || "No Jyutping listed" }) : null,
+        showHead ? el("span", { class: reading.jyutping ? "reading-jyutping" : "reading-jyutping caption", lang: "yue-Latn", text: reading.jyutping || "No Jyutping in the dictionary" }) : null,
         showHead && reading.matches_context ? el("span", { class: "caption", text: "as read here" }) : null,
         pos ? el("span", { class: "caption pos", text: pos }) : null,
       ));
@@ -182,7 +190,24 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
     }
     if (lastData !== data) return;
     fillMeaning(result);
-    if (result.sense_text) promoteSense(result.sense_text);
+    if (result.sense_text) promoteSense(result.sense_text, result.sense_reading);
+    if (result.form) promoteForm(result.form);
+  }
+
+  // The meaning belongs to another traditional form (钟 here is 鐘 clock, not
+  // 鍾 cup): say so, and move that form up under the meaning.
+  function promoteForm(form) {
+    const block = body.querySelector("#other-forms");
+    const meaning = body.querySelector("#word-meaning");
+    if (!block || !meaning) return;
+    const item = block.querySelector(`li[data-form="${CSS.escape(form)}"]`);
+    if (item) {
+      item.classList.add("fits");
+      item.lastElementChild?.after(el("span", { class: "fits-tag", text: "fits here" }));
+      item.parentElement.prepend(item);
+    }
+    block.querySelector(".caption").textContent = `Here the simplified character stands for ${form}`;
+    meaning.after(block);
   }
 
   function fillMeaning(result, errorText = "") {
@@ -203,15 +228,21 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync
     slot.replaceChildren(...parts);
   }
 
-  // Move the sense that fits this sentence to the top of the first reading.
-  function promoteSense(text) {
-    const list = body.querySelector('.reading[data-first="true"] ol.senses');
-    if (!list) return;
-    const item = [...body.querySelectorAll('.reading[data-first="true"] li')].find((li) => li.dataset.sense === text);
+  // Move the sense that fits this sentence to the top of its list, and its
+  // reading to the top of the readings.
+  function promoteSense(text, reading) {
+    const items = [...body.querySelectorAll(".reading li")];
+    const item = items.find((li) => li.dataset.sense === text && li.closest(".reading")?.dataset.reading === (reading || ""))
+      || items.find((li) => li.dataset.sense === text);
     if (!item) return;
     item.classList.add("fits");
     item.querySelector(".sense-text")?.after(el("span", { class: "fits-tag", text: "fits here" }));
-    list.prepend(item);
+    const list = item.closest("ol.senses") || item.closest("ol");
+    const block = item.closest(".reading:not(.more)");
+    if (list && list.closest(".reading.more") && block) block.querySelector("ol.senses")?.prepend(item);
+    else list?.prepend(item);
+    const first = body.querySelector(".reading");
+    if (block && first && block !== first) first.before(block);
   }
 
   // -- audio -------------------------------------------------------------------

@@ -18,6 +18,7 @@ from services.word_lookup import follow_variants, readings_for
 
 api = Blueprint("api", __name__, url_prefix="/api")
 
+DATA_VERSION = 3  # matches scripts/setup_dictionaries.py
 SAMPLE_SENTENCE = "你好，我係呢個聲音。今日天氣幾好，不如一齊去飲茶啦！"
 SPEEDS = (0.5, 2.0)
 
@@ -72,7 +73,7 @@ def _store() -> AudioStore:
 def status():
     s = services()
     return jsonify({
-        "dictionary": s.lexicon.status(extra=(s.analyzer.segmenter_words,)),
+        "dictionary": s.lexicon.status(extra=(s.analyzer.segmenter_words,), data_version=DATA_VERSION),
         "speech": {"configured": s.voice.configured()},
         "english": {"configured": s.translator().configured},
     })
@@ -200,23 +201,8 @@ def word():
             break
     readings = follow_variants(lexicon, readings)
 
-    # A simplified spelling can stand for more than one traditional word
-    # (钟: 鐘 clock / 鍾 cup; 干: 乾 dry / 幹 do). Show the others too.
     written = analysis.word_text(start, end, analysis_form=False)
-    other_forms = []
-    if written != traditional:
-        candidates = set(lexicon.traditional_forms(written))
-        if len(written) == 1 or not candidates:
-            candidates |= _per_character_forms(lexicon, written)
-        for form in sorted(candidates - {traditional}):
-            form_readings = readings_for(lexicon, form)
-            useful = [r for r in form_readings if r.senses]
-            if useful:
-                other_forms.append({
-                    "form": form,
-                    "jyutping": useful[0].jyutping,
-                    "senses": [x.text for x in useful[0].senses[:3]],
-                })
+    other_forms = _other_forms(lexicon, written, traditional)
 
     # A word the dictionaries don't list as one unit: explain its characters.
     parts = []
@@ -243,13 +229,19 @@ def word():
     if not start <= anchor < end:
         anchor = start
 
+    boundaries = {w.start for w in analysis.words} | {w.end for w in analysis.words}
     others = []
     for a, b in s.analyzer.other_words(analysis, lexicon, anchor, (start, end)):
-        others.append({
-            "start": a, "end": b,
-            "written": analysis.word_text(a, b, analysis_form=False),
-            "jyutping": analysis.word_jyutping(a, b),
-        })
+        reading = analysis.word_jyutping(a, b)
+        if not (a in boundaries and b in boundaries):
+            # Not a word in this sentence's reading (會長 in 我會長高): show the
+            # dictionary's own reading, not the passage's.
+            for form in lookup_forms(analysis.word_text(a, b, analysis_form=True)):
+                found = readings_for(lexicon, form)
+                if found:
+                    reading = found[0].jyutping
+                    break
+        others.append({"start": a, "end": b, "written": analysis.word_text(a, b, analysis_form=False), "jyutping": reading})
 
     return jsonify({
         "start": start,
@@ -295,27 +287,47 @@ def word_meaning():
     jyutping = analysis.word_jyutping(start, end)
     s = services()
     senses: list[str] = []
-    lexicon = s.lexicon.peek()
+    sense_forms: list[str] = []   # which traditional form each sense belongs to
+    lexicon = s.lexicon.ready()
+    traditional = analysis.word_text(start, end, analysis_form=True)
+    sense_info: list[tuple[str, str]] = []   # (sense text, reading) per numbered sense
     if lexicon is not None:
-        traditional = analysis.word_text(start, end, analysis_form=True)
         for form in lookup_forms(traditional):
             readings = follow_variants(lexicon, readings_for(lexicon, form, jyutping))
             if readings:
-                senses = [x.text for x in readings[0].senses[:12]]
+                several = len(readings) > 1
+                for index, reading in enumerate(readings[:4]):
+                    for sense in reading.senses[: (8 if index == 0 else 4)]:
+                        label = f"{sense.text} (read {reading.jyutping})" if several and reading.jyutping else sense.text
+                        senses.append(label)
+                        sense_info.append((sense.text, reading.jyutping))
+                        sense_forms.append(traditional)
                 break
+        for other in _other_forms(lexicon, word_text, traditional):
+            for text in other["senses"]:
+                senses.append(f"{text} (written {other['form']}, {other['jyutping']})")
+                sense_info.append((text, other["jyutping"]))
+                sense_forms.append(other["form"])
+    # Which occurrence of the word this is, when the sentence has it twice.
+    before = analysis.word_text(s_start, start, analysis_form=False).count(word_text)
+    total = sentence.count(word_text)
+    occurrence = before + 1 if total > 1 else 0
     key = f"{sentence}|{word_text}|{start - s_start}|{len(senses)}"
     if key in s.meanings:
         return jsonify(s.meanings[key])
     try:
-        result = s.translator().meaning_in_context(sentence, word_text, jyutping, senses)
+        result = s.translator().meaning_in_context(sentence, word_text, jyutping, senses, occurrence=occurrence, total=total)
     except TranslationTimeoutError:
         return error("Claude took too long to explain this word.", 504)
     except TranslationServiceError as exc:
         return error(str(exc), 502)
+    chosen_form = sense_forms[result.sense - 1] if result.sense else ""
     body = {
         "meaning": result.meaning,
         "sense": result.sense,
-        "sense_text": senses[result.sense - 1] if result.sense else "",
+        "sense_text": sense_info[result.sense - 1][0] if result.sense and chosen_form == traditional else "",
+        "sense_reading": sense_info[result.sense - 1][1] if result.sense and chosen_form == traditional else "",
+        "form": chosen_form if chosen_form and chosen_form != traditional else "",
         "sure": result.sure,
         "spoken": result.spoken,
     }
@@ -366,6 +378,23 @@ def word_speak():
     cleanup_audio_store(current_app, store)
     stored = store.save_audio_with_key(audio, cache_key=key, prefix="word")
     return jsonify({"audio_url": stored.url})
+
+
+def _other_forms(lexicon, written: str, traditional: str) -> list[dict]:
+    """A simplified spelling can stand for more than one traditional word
+    (钟: 鐘 clock / 鍾 cup; 干: 乾 dry / 幹 do). The ones other than the
+    form chosen for this passage, with their best reading."""
+    if written == traditional:
+        return []
+    candidates = set(lexicon.traditional_forms(written))
+    if len(written) == 1 or not candidates:
+        candidates |= _per_character_forms(lexicon, written)
+    forms = []
+    for form in sorted(candidates - {traditional}):
+        useful = [r for r in readings_for(lexicon, form) if r.senses]
+        if useful:
+            forms.append({"form": form, "jyutping": useful[0].jyutping, "senses": [x.text for x in useful[0].senses[:3]]})
+    return forms[:4]
 
 
 def _per_character_forms(lexicon, written: str) -> set[str]:

@@ -45,7 +45,7 @@
     <main class="workspace">
       <section class="composer" data-when="composing" aria-label="Passage">
         <label class="composer-label" for="passage-input" id="composer-title">Paste a passage</label>
-        <p class="composer-hint">A chat message, a news story, a recipe or a label. Traditional or simplified.</p>
+        <p class="composer-hint" id="composer-hint">A chat message, a news story, a recipe or a label. Traditional or simplified.</p>
         <textarea id="passage-input" lang="zh-HK" spellcheck="false" placeholder="貼上要讀嘅文字…"></textarea>
         <div class="composer-actions">
           <span class="caption" id="char-count">0 / {{ "{:,}".format(max_input_chars) }}</span>

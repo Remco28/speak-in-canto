@@ -14,6 +14,7 @@ const SIZES = { s: ["24px", "13px"], m: ["30px", "14px"], l: ["38px", "17px"] };
 
 let passage = null;        // the analysed passage being read
 let speechRequest = null;  // aborts a superseded speech request
+let autoplayPending = false; // a Read is waiting for its audio to start playing
 
 const input = $("passage-input");
 const readBtn = $("read-btn");
@@ -38,7 +39,10 @@ const view = createPassageView({
   container: $("passage"),
   scroller: $("passage-scroll"),
   onWordClick: (index, token) => selectWord(index, token),
-  onFollowChange: (following) => { $("follow-btn").hidden = following; },
+  onFollowChange: (show, direction) => {
+    $("follow-btn").hidden = !show;
+    if (direction) $("follow-btn").dataset.direction = direction;
+  },
 });
 $("follow-btn").addEventListener("click", () => view.resumeFollow());
 
@@ -48,7 +52,7 @@ const wordPanel = createWordPanel({
   getPassage: () => passage,
   getVoice: () => voices.current,
   getSync: () => player.sync,
-  onPlayFrom: (token) => player.playFromToken(token),
+  onPlayFrom: (token) => player.playFromToken(token, { sentenceOnly: player.sync !== "character" }),
   onPickRange: (start, end) => view.selectRange(start, end),
   onBeforeSpeak: () => player.pause(),
 });
@@ -57,7 +61,7 @@ const english = createEnglishPanel({
   body: $("english-body"),
   button: $("translate-btn"),
   getPassage: () => passage,
-  onSentenceClick: (index) => player.playSentence(index),
+  onSentenceClick: (index) => player.playSentence(index, { only: true }),
 });
 
 const player = createPlayer({
@@ -85,7 +89,8 @@ const voices = createVoicePicker({
   label: $("voice-label"),
   menu: $("voice-menu"),
   sampleAudio: $("word-audio"),
-  onChange: () => { if (passage) loadSpeech({ resumeSentence: true }); },
+  onBeforeSample: () => player.pause(),
+  onChange: () => { if (passage) loadSpeech({ resumeSentence: true, autoplay: autoplayPending }); },
   onError: notify,
 });
 
@@ -96,7 +101,11 @@ function setState(state) {
   player.setSuspended(state === "composing");
   if (state === "composing") {
     $("cancel-edit-btn").hidden = !passage;
-    $("composer-title").textContent = passage && input.value ? "Edit the passage" : "Paste a passage";
+    const editing = Boolean(passage && input.value);
+    $("composer-title").textContent = editing ? "Edit the passage" : "Paste a passage";
+    $("composer-hint").textContent = editing
+      ? "Change anything, then Read again. Sentences you didn't change won't be made again."
+      : "A chat message, a news story, a recipe or a label. Traditional or simplified.";
     input.focus();
   }
 }
@@ -152,6 +161,9 @@ async function read() {
   setState("reading");
   const simplified = passage.script === "simplified" || passage.script === "mixed";
   $("script-tag").hidden = !simplified;
+  // Simplified text is drawn with the simplified-Chinese font, so shared
+  // characters look as they do on the label.
+  $("passage").setAttribute("lang", passage.script === "simplified" ? "zh-CN" : "zh-HK");
   $("passage-scroll").focus({ preventScroll: true });
   loadSpeech({ autoplay: true });
 }
@@ -167,9 +179,11 @@ async function loadSpeech({ autoplay = false, resumeSentence = false } = {}) {
   player.unload();
   player.setRetry(null);
   player.setPreparing(true);
+  autoplayPending = autoplay;
   try {
     const speech = await requestSpeech(player.speed, speechRequest.signal);
     if (passage?.id !== forPassage) return;
+    autoplayPending = false;
     player.setPreparing(false);
     player.load(speech, passage);
     $("passage").dataset.sync = speech.sync;
@@ -178,6 +192,7 @@ async function loadSpeech({ autoplay = false, resumeSentence = false } = {}) {
     else if (autoplay || wasPlaying) player.toggle();
   } catch (err) {
     if (err.name === "AbortError") return;
+    autoplayPending = false;
     player.setPreparing(false);
     player.setRetry(() => loadSpeech({ autoplay: true }));
     notify(`${err.message} Press play to try again.`);
@@ -268,20 +283,21 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (isTyping(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (voices.isOpen) return;
   if (document.body.dataset.state !== "reading") return;
   const target = event.target;
   const onButton = target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement || target?.tagName === "SUMMARY";
   const actions = {
-    " ": () => player.toggle(),
+    " ": () => { view.resumeFollow(); player.toggle(); },
     ArrowLeft: () => player.jumpSentence(-1),
     ArrowRight: () => player.jumpSentence(1),
     r: () => player.replaySentence(),
     "[": () => player.slower(),
     "]": () => player.faster(),
     j: () => $("jyutping-toggle").click(),
-    t: () => english.load(),
+    t: () => english.toggle(),
     w: () => wordPanel.speakCurrent(),
-    p: () => { const c = wordPanel.current; if (c) player.playFromToken(c.start); },
+    p: () => { const c = wordPanel.current; if (c) player.playFromToken(c.start, { sentenceOnly: player.sync !== "character" }); },
     e: () => $("edit-btn").click(),
     n: () => $("new-btn").click(),
   };
@@ -301,10 +317,13 @@ document.addEventListener("keydown", (event) => {
   await voices.load();
   try {
     const status = await getJSON("/api/status");
-    if (!status.dictionary.available) notify(`Word lookup is off: ${status.dictionary.message}`);
-    else if (!status.dictionary.complete) notify(`Word lookup is limited: ${status.dictionary.message}`);
-    else if (!status.speech.configured) notify("Reading aloud is off: Google Text-to-Speech credentials are missing from .env.");
-    else if (!status.english.configured) notify("The English is off: ANTHROPIC_API_KEY is missing from .env.");
+    const problems = [];
+    let kind = "info";
+    if (!status.dictionary.available) { problems.push(`Word lookup is off: ${status.dictionary.message}`); kind = "error"; }
+    else if (!status.dictionary.complete) problems.push(`Word lookup is limited: ${status.dictionary.message}`);
+    if (!status.speech.configured) { problems.push("Reading aloud is off: the Google Text-to-Speech credentials are missing from .env."); kind = "error"; }
+    if (!status.english.configured) problems.push("The English is off: ANTHROPIC_API_KEY is missing from .env.");
+    if (problems.length) notify(problems.join(" "), kind);
   } catch (_err) {
     // The app works without the status check.
   }

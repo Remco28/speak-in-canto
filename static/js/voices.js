@@ -4,7 +4,7 @@
 
 import { el, getJSON, icon, postJSON, store } from "./util.js";
 
-export function createVoicePicker({ button, label, menu, sampleAudio, onChange, onError }) {
+export function createVoicePicker({ button, label, menu, sampleAudio, onChange, onError, onBeforeSample = () => {} }) {
   let groups = [];          // [{id, title, kind, note, voices: [...]}]
   let voices = new Map();   // id -> voice (with .kind)
   let selected = store.get("voice", null);
@@ -92,6 +92,7 @@ export function createVoicePicker({ button, label, menu, sampleAudio, onChange, 
   async function playSample(voice, sampleButton) {
     const request = ++sampleRequest;
     sampleAudio.pause();
+    onBeforeSample();
     sampleButton.replaceChildren(icon("loader-circle", "spin"));
     try {
       const data = await postJSON("/api/voices/sample", { voice: voice.id });

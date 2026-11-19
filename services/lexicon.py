@@ -31,7 +31,7 @@ _CROSSREF_RE = re.compile(rf"([{_CJK}]+)(?:\|[{_CJK}]+)?\[[a-zA-Z0-9 :,·]+\]")
 _TONE_MARKED_REF_RE = re.compile(rf"([{_CJK}]+)[a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜü]+\s*\[[{_CJK}]+\]")
 # "Taiwan pr. [le4 se4]", "also pr. [ni4]": a Mandarin pronunciation note.
 _PR_NOTE_RE = re.compile(r"[,;]?\s*(?:(?:Taiwan|Tw|also|old|colloquial|Beijing)\s+)?pr\.\s*\[[^\]]*\]", re.I)
-_BARE_PINYIN_RE = re.compile(r"\s*\[[a-zA-Z]+[1-5](?:\s+[a-zA-Z]+[1-5])*\]")
+_BARE_PINYIN_RE = re.compile(r"\s*\[[a-zA-Z:]+[1-5](?:\s+[a-zA-Z:]+[1-5])*\]")
 _MEASURE_PREFIX_RE = re.compile(r"(?:^|(?<=\s))(?:CL|M):\s*")
 _JYUTPING_SYLLABLE_RE = re.compile(r"^[a-z]+[1-6]$")
 
@@ -110,8 +110,14 @@ def clean_sense(text: str) -> str:
     return text
 
 
+def fix_syllable(syllable: str) -> str:
+    """Older data spells the j initial Yale-style (yat6 for jat6, yan4 for
+    jan4). Jyutping has no y initial, so the fix is safe."""
+    return "j" + syllable[1:] if syllable.startswith("y") else syllable
+
+
 def normalize_jyutping(raw: str) -> str:
-    syllables = [s for s in re.split(r"[\s,]+", (raw or "").strip().lower()) if s]
+    syllables = [fix_syllable(s) for s in re.split(r"[\s,]+", (raw or "").strip().lower()) if s]
     if not syllables or not all(_JYUTPING_SYLLABLE_RE.match(s) for s in syllables):
         return ""
     return " ".join(syllables)
@@ -221,7 +227,11 @@ def load_lexicon(
     if readings_path is not None and readings_path.exists():
         for match in _parse(readings_path):
             jyutping = normalize_jyutping(match.group("jyutping") or "")
-            if jyutping:
+            # Single characters are left out: one Mandarin reading of a character
+            # often covers senses with different Cantonese readings (行 háng is
+            # hong4 "row" but the file says hang4), so a join would misfile
+            # them. CC-Canto and words.hk give single characters properly.
+            if jyutping and len(match.group("trad")) > 1:
                 readings.setdefault((match.group("trad"), _pinyin_key(match.group("pinyin"))), jyutping)
 
     lexicon = Lexicon()
@@ -273,7 +283,7 @@ def load_lexicon(
     return lexicon
 
 
-CACHE_FORMAT = 4  # bump when Entry or the parsing changes
+CACHE_FORMAT = 5  # bump when Entry or the parsing changes
 
 
 def _cache_key(paths: tuple[Path | None, ...]) -> str:
@@ -344,6 +354,14 @@ class LexiconStore:
                     raise self._error
             return self._lexicon
 
+    def ready(self) -> Lexicon | None:
+        """The dictionary, waiting for it to load if it is installed; None if
+        it isn't. Analysis waits so its readings never depend on timing."""
+        try:
+            return self.get()
+        except LexiconUnavailable:
+            return None
+
     def peek(self) -> Lexicon | None:
         """The dictionary if it has finished loading, without waiting."""
         return self._lexicon
@@ -357,13 +375,22 @@ class LexiconStore:
         except LexiconUnavailable:
             pass
 
-    def status(self, extra: tuple[Path, ...] = ()) -> dict:
+    def status(self, extra: tuple[Path, ...] = (), data_version: int = 0) -> dict:
         """Cheap: never waits for the dictionary to finish loading. `extra` are
-        other data files the app uses (the word list for splitting)."""
+        other data files the app uses (the word list for splitting). words.hk
+        is optional (the setup script can skip it), so it isn't required here."""
         fix = "Run: .venv/bin/python scripts/setup_dictionaries.py"
         if not all(p is not None and p.exists() for p in self._paths[:2]):
             return {"available": False, "complete": False, "message": f"the dictionary is not installed. {fix}", "words": 0}
-        missing = [p.name for p in (*self._paths[2:], *extra) if p is not None and not p.exists()]
+        required = (self._paths[2], *extra)
+        missing = [p.name for p in required if p is not None and not p.exists()]
+        version_file = self._paths[0].parent / "DATA_VERSION"
+        try:
+            installed = int(version_file.read_text().strip()) if version_file.exists() else 0
+        except ValueError:
+            installed = 0
+        if not missing and data_version and installed < data_version:
+            missing = ["an update to the word list"]
         loaded = self._lexicon
         return {
             "available": True,

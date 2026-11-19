@@ -113,7 +113,7 @@ class FakeTranslator:
         self.calls.append(("translate", sentences))
         return SentenceTranslation(sentences=[f"EN:{s}" for s in sentences], model="claude-sonnet-5-5")
 
-    def meaning_in_context(self, sentence, word, jyutping="", senses=None):
+    def meaning_in_context(self, sentence, word, jyutping="", senses=None, occurrence=0, total=0):
         self.calls.append(("meaning", sentence, word, jyutping, senses))
         return WordMeaning(meaning=f"meaning of {word}", sense=2 if senses and len(senses) > 1 else 0, sure=True, spoken="")
 

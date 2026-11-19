@@ -36,7 +36,9 @@ MEANING_SYSTEM = (
     "- meaning: a gloss of at most 12 words in plain English, like a dictionary gives for "
     "this use. No Chinese characters or romanization. If the word is a particle or "
     "grammatical marker, say what it does here (for example: softens a request).\n"
-    "- sense: the number of the listed sense that fits this use, or 0 if none fits.\n"
+    "- sense: the number of the listed sense that fits this use, or 0 if none fits. "
+    "Some senses may be marked as written with another character; pick one of those "
+    "if the text means that word.\n"
     "- sure: false if the text is too short or unclear to tell, or if the word as given "
     "looks wrongly cut from the text (it may be part of a longer word, or two words); "
     "true otherwise.\n"
@@ -169,8 +171,13 @@ class AnthropicTranslationService:
 
         return self._with_client(call)
 
-    def meaning_in_context(self, sentence: str, word: str, jyutping: str = "", senses: list[str] | None = None) -> WordMeaning:
+    def meaning_in_context(
+        self, sentence: str, word: str, jyutping: str = "", senses: list[str] | None = None,
+        occurrence: int = 0, total: int = 0,
+    ) -> WordMeaning:
         said = f" (said {jyutping})" if jyutping else ""
+        if occurrence:
+            said += f", occurrence {occurrence} of {total} in the text"
         listed = "\n".join(f"{i + 1}. {sense}" for i, sense in enumerate(senses or [])) or "(none listed)"
         prompt = f"Text: {sentence}\nWord: {word}{said}\nDictionary senses:\n{listed}"
 

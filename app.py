@@ -65,7 +65,7 @@ def create_app(services: Services | None = None) -> Flask:
                 segmenter_words=data / "segmenter-words.txt",
                 overrides_path=ROOT / "data" / "overrides.tsv",
                 cache_dir=cache / "segmenter",
-                lexicon_provider=lexicon.peek,
+                lexicon_provider=lexicon.ready,
             ),
             lexicon=lexicon,
             voice=voice,

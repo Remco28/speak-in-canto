@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import threading
 import unicodedata
 import warnings
@@ -28,7 +29,7 @@ with warnings.catch_warnings():
 import opencc
 import ToJyutping
 
-from services.lexicon import Lexicon
+from services.lexicon import Lexicon, fix_syllable
 
 jieba.setLogLevel(logging.ERROR)
 
@@ -36,6 +37,53 @@ SENTENCE_END = set("。！？!?…；;")
 CLOSERS = set("」』）)】》〉\"'”’］]")
 SKIN_TONES = range(0x1F3FB, 0x1F400)
 JOINERS = {"‍", "️", "︎"}
+
+
+_DIGIT_JP = ["ling4", "jat1", "ji6", "saam1", "sei3", "ng5", "luk6", "cat1", "baat3", "gau2"]
+
+
+def number_jyutping(text: str, before_measure: bool = False) -> str:
+    """Cantonese reading of a written number: 25 -> ji6 sap6 ng5,
+    2.5 -> ji6 dim2 ng5. A lone 2 before a measure word is loeng5 (2個)."""
+    digits = text.translate(str.maketrans("０１２３４５６７８９．", "0123456789."))
+    digits = digits.replace(",", "")
+    if not re.fullmatch(r"\d+(?:\.\d+)?", digits):
+        return ""
+    whole, _, frac = digits.partition(".")
+    if len(whole) > 4:
+        out = [_DIGIT_JP[int(d)] for d in whole]   # long numbers digit by digit
+    else:
+        out = _integer_jyutping(int(whole), before_measure and not frac)
+    if frac:
+        out += ["dim2"] + [_DIGIT_JP[int(d)] for d in frac]
+    return " ".join(out)
+
+
+def _integer_jyutping(n: int, before_measure: bool) -> list[str]:
+    if n == 0:
+        return ["ling4"]
+    if n == 2 and before_measure:
+        return ["loeng5"]
+    units = [(1000, "cin1"), (100, "baak3"), (10, "sap6")]
+    out: list[str] = []
+    rest = n
+    zero = False
+    for value, name in units:
+        d, rest = divmod(rest, value)
+        if d:
+            if zero:
+                out.append("ling4")
+                zero = False
+            if not (value == 10 and d == 1 and not out):
+                out.append("loeng5" if d == 2 and value >= 100 else _DIGIT_JP[d])
+            out.append(name)
+        elif out:
+            zero = True
+    if rest:
+        if zero:
+            out.append("ling4")
+        out.append(_DIGIT_JP[rest])
+    return out
 
 
 def is_han(char: str) -> bool:
@@ -109,9 +157,12 @@ class Analysis:
         }
 
 
-# Characters that OpenCC treats as simplified but that written Cantonese uses
-# as they are (睇吓, 試吓). They are converted only in clearly simplified text.
-CANTONESE_AS_IS = set("吓")
+# Characters that OpenCC treats as simplified but that traditional Hong Kong
+# Cantonese writing uses as they are (食晒, 睇吓, 郁手, 公里). Found by running
+# every Cantonese example sentence in words.hk (2026-11-18) through OpenCC and
+# keeping the characters seen three or more times. They are converted only in
+# clearly simplified text.
+CANTONESE_AS_IS = set("晒群吓郁里干游准斗仆后厘峰伙凶占岩杰扑涌征咸恒采霉丑佣辟岳撑划响糍云虱床棱尸几熏祢么踪腌")
 
 
 @dataclass
@@ -212,18 +263,37 @@ class Analyzer:
         else:
             script = "mixed" if looks_traditional else "simplified"
         clearly = script == "simplified" and len(strong) >= 3
-        convert = {t.start for t in looks_simplified if t.text not in CANTONESE_AS_IS or clearly}
+        convert = [t for t in looks_simplified if t.text not in CANTONESE_AS_IS or clearly]
         chars = list(text)
+        for token in convert:
+            chars[token.start] = direct[token.start]
+        # Where OpenCC's answers differ (a phrase match in the all-simplified
+        # view, or a match starting at this character), keep the one that
+        # makes a dictionary word with its neighbours: 頭发 -> 頭髮, not 頭發.
+        if lexicon is not None:
+            for token in convert:
+                i = token.start
+                options = [direct[i], traditional_view[i]]
+                for start in (i - 1, i):
+                    if start >= 0:
+                        window = self._s2hk.convert(simplified_view[start:start + 4])
+                        if len(window) == min(4, len(text) - start):
+                            options.append(window[i - start])
+                options = list(dict.fromkeys(o for o in options if o))
+                if len(options) > 1:
+                    chars[i] = max(options, key=lambda c: (_word_cover(lexicon, chars, i, c), c == direct[i]))
         changed = 0
         for token in han:
-            if token.start in convert:
-                chars[token.start] = traditional_view[token.start]
             token.analysis = chars[token.start]
             changed += token.analysis != token.text
         converted = "".join(chars)
 
         words = self._segment(tokens)
         self._read_words(tokens, words)
+        for k, token in enumerate(tokens):
+            if token.kind == "num":
+                following = tokens[k + 1].analysis if k + 1 < len(tokens) and tokens[k + 1].kind == "han" else ""
+                token.jyutping = number_jyutping(token.text, before_measure=bool(following) and following in CLASSIFIERS | set("分秒年日月週周歲岁位隻蚊元粒"))
         if lexicon is not None:
             self._check_word_readings(tokens, words, lexicon)
         sentences = split_sentences(tokens)
@@ -246,7 +316,7 @@ class Analyzer:
         pos = 0
         for word in han_words:
             for token in tokens[word.start:word.end]:
-                token.jyutping = readings[pos][1] or ""
+                token.jyutping = fix_syllable(readings[pos][1] or "")
                 pos += 1
             pos += 1  # the space
 
@@ -263,16 +333,22 @@ class Analyzer:
                 continue
             current = " ".join(t.jyutping for t in span)
             form = "".join(t.analysis or t.text for t in span)
-            readings: list[str] = []
+            votes: dict[str, set[str]] = {}
             for candidate in lookup_forms(form):
-                for entry in sorted(lexicon.entries(candidate), key=lambda e: ("words.hk", "cc-canto", "cc-cedict").index(e.source)):
-                    if entry.jyutping and entry.jyutping not in readings:
-                        readings.append(entry.jyutping)
-                if readings:
+                for entry in lexicon.entries(candidate):
+                    if entry.jyutping:
+                        votes.setdefault(entry.jyutping, set()).add(entry.source)
+                if votes:
                     break
-            if not readings or current in readings:
+            if not votes or current in votes:
                 continue
-            syllables = readings[0].split()
+            # Trust a dictionary reading over ToJyutping's only when words.hk
+            # gives it or two dictionaries agree: older sources alone often
+            # carry literary readings (行路 hang4 for the spoken haang4).
+            trusted = [r for r, src in votes.items() if "words.hk" in src or len(src) >= 2]
+            if not trusted:
+                continue
+            syllables = sorted(trusted, key=lambda r: ("words.hk" not in votes[r], -len(votes[r])))[0].split()
             if len(syllables) == len(span):
                 for token, syllable in zip(span, syllables):
                     token.jyutping = syllable
@@ -287,8 +363,13 @@ class Analyzer:
                 while j < len(tokens) and tokens[j].kind == "han":
                     j += 1
                 run = "".join(t.analysis for t in tokens[i:j])
+                # Split on the spellings the word lists use (方便麪 -> 方便麵).
+                standard = _standard_form(run)
+                if len(standard) == len(run):
+                    run = standard
                 pos = i
-                for piece in _merge_numerals(self._segmenter.lcut(run, HMM=False)):
+                after_number = i > 0 and tokens[i - 1].kind == "num"
+                for piece in _merge_numerals(self._segmenter.lcut(run, HMM=False), after_number):
                     words.append(Word(start=pos, end=pos + len(piece), lookup=True))
                     for t in tokens[pos:pos + len(piece)]:
                         t.word = len(words) - 1
@@ -332,17 +413,61 @@ class Analyzer:
 
 
 NUMERALS = set("零〇一二三四五六七八九十百千萬万億亿兩两廿卅幾几")
+CLASSIFIERS = set("個个隻只條条張张本件位次度個粒枝支杯碗包盒樽支對对雙双架部間间層层套份")
 
 
-def _merge_numerals(pieces: list[str]) -> list[str]:
-    """十｜二｜度 -> 十二｜度: a run of numeral-only pieces is one number."""
+def _merge_numerals(pieces: list[str], after_number: bool = False) -> list[str]:
+    """Fix splits around numbers and a common question form:
+    十｜二｜度 -> 十二｜度, 兩｜三日 -> 兩三｜日, 要｜唔要 -> 要唔要, and after
+    a written number (3個人) a classifier stands alone: 個｜人."""
     out: list[str] = []
     for piece in pieces:
-        if out and all(c in NUMERALS for c in piece) and all(c in NUMERALS for c in out[-1]):
+        is_num = all(c in NUMERALS for c in piece)
+        if out and is_num and all(c in NUMERALS for c in out[-1]):
             out[-1] += piece
-        else:
-            out.append(piece)
+            continue
+        # A numeral run swallowed by the next word: 兩｜三日 -> 兩三｜日
+        if out and all(c in NUMERALS for c in out[-1]) and piece[0] in NUMERALS and len(piece) > 1:
+            k = 0
+            while k < len(piece) and piece[k] in NUMERALS:
+                k += 1
+            out[-1] += piece[:k]
+            if piece[k:]:
+                out.append(piece[k:])
+            continue
+        # V唔V: 要｜唔要 or 要｜唔｜要 -> 要唔要
+        if out and len(out[-1]) == 1 and piece == "唔" + out[-1]:
+            out[-1] += piece
+            continue
+        if len(out) >= 2 and len(out[-2]) == 1 and out[-1] == "唔" and piece == out[-2]:
+            out[-2] += out.pop() + piece
+            continue
+        out.append(piece)
+    if after_number and out and len(out[0]) > 1 and out[0][0] in CLASSIFIERS:
+        out[:1] = [out[0][0], out[0][1:]]
     return out
+
+
+def _word_cover(lexicon: Lexicon, chars: list[str], i: int, candidate: str) -> int:
+    """Length of the longest dictionary word (2-4 characters) that covers
+    position i when it holds `candidate`."""
+    best = 0
+    for length in range(2, 5):
+        for start in range(max(0, i - length + 1), i + 1):
+            end = start + length
+            if end > len(chars):
+                continue
+            word = "".join(chars[start:i]) + candidate + "".join(chars[i + 1:end])
+            if any(lexicon.has(form) for form in lookup_forms(word)):
+                best = max(best, length)
+    return best
+
+
+def _standard_form(text: str) -> str:
+    global _t2tw
+    if _t2tw is None:
+        lookup_forms("")
+    return _t2tw.convert(text)
 
 
 _t2tw = None
@@ -399,8 +524,11 @@ def _is_digit(char: str) -> bool:
 # Inside a run of letters and digits: decimal points, thousands separators,
 # times and ranges between digits (2.5, 1,000, 3:30, ３．５, 15-20), and
 # apostrophes, hyphens and dots between letters (don't, Wi-Fi, U.S.).
-_INNER_DIGIT = set(".,:．，：-–")
+_INNER_DIGIT = set(".,:．：-–/")
 _INNER_LETTER = set(".'’-")
+# Currency written before a number: HK$29.90, US$5, $3.
+_CURRENCY_PREFIX = ("HK$", "US$", "NT$", "RMB", "$", "￥", "¥", "£", "€")
+TITLES = {"Mr.", "Mrs.", "Ms.", "Dr.", "Prof.", "St.", "Mt.", "No.", "vs.", "e.g.", "i.e.", "etc."}
 # Units that belong to the number before them.
 _UNIT_SUFFIX = ("°C", "°F", "℃", "℉", "°", "%", "％")
 REGIONAL = range(0x1F1E6, 0x1F200)
@@ -424,6 +552,16 @@ def _cluster_end(text: str, i: int) -> int:
     return j
 
 
+def _number_prefix(text: str, i: int) -> int:
+    """Length of a currency sign or minus sign at i that is followed by a digit."""
+    for prefix in _CURRENCY_PREFIX + ("-", "−", "+"):
+        if text.startswith(prefix, i) and i + len(prefix) < len(text) and _is_digit(text[i + len(prefix)]):
+            if prefix in ("-", "−", "+") and i > 0 and _is_word_char(text[i - 1]):
+                return 0  # a range or a hyphen: 15-20
+            return len(prefix)
+    return 0
+
+
 def tokenize(text: str) -> list[Token]:
     tokens: list[Token] = []
     i = 0
@@ -442,8 +580,15 @@ def tokenize(text: str) -> list[Token]:
         elif is_han(char):
             tokens.append(Token(char, "han", i))
             i += 1
-        elif _is_word_char(char) and not (i + 1 < n and text[i + 1] in ("\ufe0f", "\u20e3")):
-            j = _cluster_end(text, i)
+        elif _is_word_char(char) or char == "@" or _number_prefix(text, i):
+            if _is_word_char(char) and i + 1 < n and text[i + 1] in ("\ufe0f", "\u20e3"):
+                j = _cluster_end(text, i)
+                tokens.append(Token(text[i:j], "other", i))
+                i = j
+                continue
+            # A sign or currency in front of a number, or @ in front of a name,
+            # belongs to it.
+            j = i + max(1, _number_prefix(text, i))
             while j < n:
                 c = text[j]
                 if _is_word_char(c):
@@ -484,7 +629,11 @@ def _ends_sentence(tokens: list[Token], i: int) -> bool:
     # A plain "." ends a sentence in chat text (我去啦.你呢) unless it sits
     # between Latin letters or digits, which the tokenizer has already kept
     # inside the word.
-    return token.text in (".", "．") and (i + 1 == len(tokens) or tokens[i + 1].kind in ("han", "space", "newline", "other"))
+    if token.text not in (".", "．"):
+        return False
+    if i > 0 and tokens[i - 1].kind == "latin" and tokens[i - 1].text + "." in TITLES:
+        return False  # Dr. Lee
+    return i + 1 == len(tokens) or tokens[i + 1].kind in ("han", "space", "newline", "other")
 
 
 def split_sentences(tokens: list[Token]) -> list[tuple[int, int]]:
