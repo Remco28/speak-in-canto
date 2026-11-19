@@ -9,6 +9,7 @@
 }
 
 :root {
+  color-scheme: light dark;
   /* Text */
   --font-ui: "Inter", system-ui, sans-serif;
   --font-zh: "Noto Sans CJK HK", "Noto Sans HK", "PingFang HK", "Microsoft JhengHei", sans-serif;
@@ -49,14 +50,15 @@
   --ink-soft: #3b4856;      /* Jyutping: 9.6:1 on surface */
   --muted: #5d6b7a;         /* captions: 5.4:1 on surface */
   --border: #d5dce3;
-  --border-strong: #8a98a6; /* control edges: 3:1 on surface */
+  --border-strong: #7b8996; /* control edges: 3.6:1 on surface */
   --surface: #ffffff;
   --canvas: #f3f5f7;
   --accent: #0d6f69;
   --accent-ink: #ffffff;
   --accent-soft: #cdebe7;   /* spoken character */
-  --accent-faint: #eaf6f4;  /* spoken sentence */
-  --sentence-hint: #f3faf9; /* spoken sentence when characters are highlighted */
+  --accent-faint: #eaf6f4;  /* quiet accent surfaces */
+  --sentence-tint: #ddf1ee; /* spoken sentence (natural voices), with an accent underline */
+  --sentence-hint: #f1f8f7; /* spoken sentence when characters are highlighted */
   --select-ring: #0d6f69;
   --danger: #b42318;
   --danger-soft: #fdecea;
@@ -77,7 +79,8 @@
     --accent-ink: #0b1f1d;
     --accent-soft: #1f4a46;
     --accent-faint: #172d2c;
-    --sentence-hint: #1b2629;
+    --sentence-tint: #1d3a38;
+    --sentence-hint: #1e2a2f;
     --select-ring: #4fc3b8;
     --danger: #ff8a7e;
     --danger-soft: #3a1d1b;
@@ -132,7 +135,7 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 .btn:hover { background: var(--canvas); }
 .btn:active { transform: translateY(1px); }
 .btn:focus-visible, .seg:focus-visible, input:focus-visible, textarea:focus-visible,
-.word:focus-visible, .menu-item:focus-visible, .chip:focus-visible, .en-sentence:focus-visible {
+.menu-item:focus-visible, .chip:focus-visible, .en-sentence:focus-visible, summary:focus-visible {
   outline: none; box-shadow: var(--focus);
 }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; pointer-events: none; }
@@ -143,6 +146,7 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 .btn.ghost:hover { background: var(--canvas); }
 .btn.icon-only { width: var(--control-height); padding: 0; }
 .btn.round { width: 44px; height: 44px; padding: 0; border-radius: var(--radius-pill); }
+.btn.round.preparing { opacity: 1; background: var(--accent-faint); color: var(--accent); border-color: var(--accent); }
 .btn.small { height: 28px; padding: 0 var(--space-2); font-size: var(--text-caption); }
 .btn.select { font-weight: var(--weight-regular); max-width: 260px; }
 .btn.select #voice-label { overflow: hidden; text-overflow: ellipsis; }
@@ -216,49 +220,62 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
   height: 100%;
   display: grid; grid-template-columns: minmax(0, 1fr) var(--side-width);
 }
-.passage-scroll { overflow-y: auto; background: var(--surface); padding: var(--space-5) var(--space-6) var(--space-6); scroll-padding: 96px 0; }
-.passage { max-width: 46em; margin: 0 auto; }
+.passage-wrap { position: relative; min-height: 0; display: flex; }
+.passage-scroll { flex: 1; outline: none; overflow-y: auto; background: var(--surface); padding: var(--space-5) var(--space-6) var(--space-6); scroll-padding: 96px 0; }
+.passage { max-width: calc(var(--hanzi-size) * 26); margin: 0 auto; }
 
 .para { margin: 0 0 var(--space-4); }
 .para:last-child { margin-bottom: 0; }
 
-.chunk { display: inline-flex; align-items: flex-end; vertical-align: bottom; margin-bottom: var(--space-3); }
-.punct-col { display: inline-flex; flex-direction: column; padding: 2px 0; }
-.sentence.speaking .punct-col { background: var(--accent-faint); }
-
-/* A word: Jyutping row over a character row. Its side padding is the gap
-   between words, so a spoken sentence's tint runs on without breaks. */
+/* Reading view. A word is a row of cells; a cell is one syllable over one
+   character, as wide as the wider of the two, so every syllable sits over its
+   own character. Words are separated by their side padding, which is much
+   wider than the gap between cells inside a word, so boundaries show in both
+   rows. The padding also lets a sentence's tint run on without breaks. */
+.chunk {
+  display: inline-flex; align-items: stretch; vertical-align: bottom;
+  margin-bottom: var(--space-3);
+  padding: 0 calc(var(--hanzi-size) * 0.16);
+}
 .word {
-  display: inline-flex; flex-direction: column; align-items: center;
-  vertical-align: bottom;
-  padding: 2px 0.2em;
+  display: inline-flex; align-items: flex-end;
+  padding: 2px 2px;
   border-radius: var(--radius-small);
   cursor: pointer;
 }
 .word.plain { cursor: default; }
-.word:not(.plain):hover { background: var(--canvas); }
-.sentence.speaking .word { background: var(--accent-faint); border-radius: 0; }
-/* When each character is highlighted, the sentence only needs a hint. */
-.passage[data-sync="character"] .sentence.speaking .word,
-.passage[data-sync="character"] .sentence.speaking .punct-col { background: var(--sentence-hint); }
-.word.selected { box-shadow: inset 0 0 0 2px var(--select-ring); border-radius: var(--radius-small); }
-
-.jp-row {
-  display: flex; gap: 0.35em; justify-content: center;
-  height: calc(var(--jyutping-size) * 1.4);
+.cell { display: inline-flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 3px; border-radius: 3px; }
+.syl {
+  min-height: calc(var(--jyutping-size) * 1.4);
   font-family: var(--font-ui); font-size: var(--jyutping-size); line-height: 1.4;
   color: var(--ink-soft); white-space: nowrap;
 }
-.hz-row { display: flex; align-items: baseline; font-size: var(--hanzi-size); line-height: 1.3; white-space: nowrap; }
-.ch { border-radius: 3px; }
-.ch.latin { font-family: var(--font-ui); font-size: 0.72em; padding: 0 0.1em; }
-.ch.punct { color: var(--muted); }
-.ch.speaking { background: var(--accent-soft); box-shadow: inset 0 -3px 0 var(--accent); }
-.syl.speaking { color: var(--accent); font-weight: var(--weight-strong); }
-.ch.picked { box-shadow: 0 2px 0 0 var(--select-ring); }
-.syl.picked { color: var(--accent); }
+.ch { font-size: var(--hanzi-size); line-height: 1.3; white-space: nowrap; }
+.cell.latin .ch { font-family: var(--font-ui); font-size: calc(var(--hanzi-size) * 0.85); padding: 0 0.1em; }
+.cell.punct { padding: 0; }
+.cell.punct .ch { color: var(--muted); }
 
-.passage.hide-jyutping .jp-row { visibility: hidden; }
+.word:not(.plain):hover { background: var(--canvas); }
+.word.selected { box-shadow: inset 0 0 0 2px var(--select-ring); }
+
+/* Spoken sentence. Natural voices highlight only sentences, so the sentence
+   gets a tint and an accent underline (the line passes 3:1). With clear voices
+   the spoken character carries the highlight and the sentence only a hint. */
+.sentence.speaking .chunk { background: var(--sentence-tint); box-shadow: inset 0 -2px 0 var(--accent); }
+.sentence.speaking .word:not(.plain):hover { background: var(--accent-soft); }
+.passage[data-sync="character"] .sentence.speaking .chunk { background: var(--sentence-hint); box-shadow: none; }
+
+.cell.speaking { background: var(--accent-soft); box-shadow: inset 0 -3px 0 var(--accent); }
+.cell.speaking .syl { color: var(--accent); font-weight: var(--weight-strong); }
+.cell.picked { box-shadow: inset 0 0 0 2px var(--select-ring); }
+
+.passage.hide-jyutping .syl { display: none; }
+
+.script-tag { max-width: calc(var(--hanzi-size) * 26); margin: 0 auto var(--space-3); }
+.follow-btn {
+  position: absolute; left: 50%; bottom: var(--space-4); transform: translateX(-50%);
+  box-shadow: var(--shadow); border-radius: var(--radius-pill);
+}
 
 /* Side panels */
 .side {
@@ -268,7 +285,9 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 }
 .panel { padding: var(--space-4); min-height: 0; overflow-y: auto; }
 .panel + .panel { border-top: 1px solid var(--border); }
-.word-panel { max-height: 58vh; }
+.side { grid-template-rows: minmax(0, 1fr) auto; }
+.english-panel:not(.loaded) { overflow: visible; }
+.side:has(.english-panel.loaded) { grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
 .panel-title {
   margin: 0 0 var(--space-2); font-size: var(--text-caption); font-weight: var(--weight-strong);
@@ -280,7 +299,16 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 .error-line { color: var(--danger); }
 
 /* Word panel */
-.word-head { display: flex; align-items: center; gap: var(--space-3); }
+.word-head { display: flex; align-items: center; gap: var(--space-2); }
+.word-written-form { font-size: var(--text-display); }
+.word-spoken { display: block; margin-top: var(--space-1); }
+.word-context.unsure { border-left-style: dashed; background: var(--canvas); }
+.senses li.fits .sense-text { font-weight: var(--weight-strong); }
+.fits-tag { margin-left: var(--space-2); padding: 0 6px; border-radius: var(--radius-pill); background: var(--accent-faint); color: var(--accent); font-size: var(--text-caption); font-weight: var(--weight-strong); }
+.example-line { display: flex; align-items: center; gap: var(--space-1); }
+.example-line .btn.icon-only { width: 28px; height: 28px; }
+.chip-jp { margin-left: 4px; color: var(--ink-soft); }
+.menu-check { width: 16px; display: inline-flex; color: var(--accent); align-self: center; }
 .word-hanzi { font-size: 34px; line-height: 1.2; }
 .word-jyutping { font-size: var(--text-title); color: var(--ink-soft); font-weight: var(--weight-strong); }
 .word-written { margin-top: var(--space-1); }
@@ -298,7 +326,8 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 .reading.more summary, .example summary { cursor: pointer; color: var(--muted); font-size: var(--text-caption); }
 .reading-head .pos { margin-left: auto; }
 .example { margin: 2px 0 var(--space-1); }
-.example-zh { font-size: var(--text-title); }
+.example-zh { font-size: 18px; }
+.example-jp { font-size: var(--text-body); color: var(--ink-soft); }
 .example-en { color: var(--ink-soft); }
 .word-others { margin-top: var(--space-4); }
 .word-parts { list-style: none; margin: var(--space-1) 0 0; padding: 0; }
@@ -324,7 +353,8 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
   color: var(--ink); font: inherit; line-height: 1.55; cursor: pointer;
 }
 .en-sentence:hover { background: var(--canvas); }
-.en-sentence.speaking { background: var(--accent-faint); }
+.en-sentence.selected { box-shadow: inset 0 0 0 1px var(--border-strong); }
+.en-sentence.speaking { background: var(--sentence-tint); box-shadow: inset 3px 0 0 var(--accent); }
 .english-meta { margin-top: var(--space-2); }
 
 /* Player */
@@ -374,8 +404,7 @@ body[data-state="reading"] [data-when="composing"] { display: none !important; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 
-/* Narrow windows: the side panel moves under the passage */
+/* Narrower windows get a narrower side panel. */
 @media (max-width: 1080px) {
   :root { --side-width: 300px; }
-  .btn .label-optional { display: none; }
 }

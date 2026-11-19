@@ -37,15 +37,18 @@ $("notice-close").addEventListener("click", () => notify(""));
 const view = createPassageView({
   container: $("passage"),
   scroller: $("passage-scroll"),
-  onWordClick: (index) => selectWord(index),
+  onWordClick: (index, token) => selectWord(index, token),
+  onFollowChange: (following) => { $("follow-btn").hidden = following; },
 });
+$("follow-btn").addEventListener("click", () => view.resumeFollow());
 
 const wordPanel = createWordPanel({
   body: $("word-body"),
   wordAudio: $("word-audio"),
   getPassage: () => passage,
   getVoice: () => voices.current,
-  onPlayFrom: (token) => { view.clearSelection(); player.playFromToken(token); },
+  getSync: () => player.sync,
+  onPlayFrom: (token) => player.playFromToken(token),
   onPickRange: (start, end) => view.selectRange(start, end),
   onBeforeSpeak: () => player.pause(),
 });
@@ -74,6 +77,7 @@ const player = createPlayer({
     $("play-label").textContent = playing ? "Pause" : "Play";
     $("play-btn").title = playing ? "Pause (Space)" : "Play (Space)";
   },
+  onNavigate: () => view.resumeFollow(),
 });
 
 const voices = createVoicePicker({
@@ -89,8 +93,10 @@ const voices = createVoicePicker({
 
 function setState(state) {
   document.body.dataset.state = state;
+  player.setSuspended(state === "composing");
   if (state === "composing") {
     $("cancel-edit-btn").hidden = !passage;
+    $("composer-title").textContent = passage && input.value ? "Edit the passage" : "Paste a passage";
     input.focus();
   }
 }
@@ -124,6 +130,7 @@ async function read() {
   if (!text.trim() || text.length > MAX_CHARS) return;
   if (passage && text === passage.text && document.body.dataset.state === "composing") {
     setState("reading");
+    if (!player.loaded) loadSpeech();
     return;
   }
   notify("");
@@ -143,49 +150,74 @@ async function read() {
   english.reset();
   player.unload();
   setState("reading");
-  if (passage.script === "simplified" || passage.script === "mixed") {
-    notify("This passage uses simplified characters. Jyutping and the dictionary work from the traditional forms; the passage stays as you pasted it.", "info");
-    setTimeout(() => notify(""), 6000);
-  }
+  const simplified = passage.script === "simplified" || passage.script === "mixed";
+  $("script-tag").hidden = !simplified;
+  $("passage-scroll").focus({ preventScroll: true });
   loadSpeech({ autoplay: true });
 }
 
 async function loadSpeech({ autoplay = false, resumeSentence = false } = {}) {
   const voice = voices.current;
   if (!passage || !voice) return;
-  const resumeAt = resumeSentence && player.loaded ? currentSentence() : null;
+  const resumeAt = resumeSentence && player.loaded ? player.currentSentence() : null;
   const wasPlaying = player.playing;
   speechRequest?.abort();
   speechRequest = new AbortController();
   const forPassage = passage.id;
   player.unload();
-  $("time-total").replaceChildren(icon("loader-circle", "spin"));
-  $("time-total").title = "Preparing the audio…";
+  player.setRetry(null);
+  player.setPreparing(true);
   try {
-    const speech = await postJSON("/api/speech", { text: passage.text, voice: voice.id, speed: player.speed }, { signal: speechRequest.signal });
+    const speech = await requestSpeech(player.speed, speechRequest.signal);
     if (passage?.id !== forPassage) return;
+    player.setPreparing(false);
     player.load(speech, passage);
     $("passage").dataset.sync = speech.sync;
-    $("time-total").title = speech.sync === "character" ? "Highlights each character" : "Highlights each sentence";
-    if (resumeAt !== null) player.playSentence(resumeAt);
+    wordPanel.refreshPlayLabel();
+    if (resumeAt !== null) player.playSentence(resumeAt, { andPlay: wasPlaying });
     else if (autoplay || wasPlaying) player.toggle();
   } catch (err) {
     if (err.name === "AbortError") return;
-    $("time-total").textContent = "0:00";
-    notify(err.message);
+    player.setPreparing(false);
+    player.setRetry(() => loadSpeech({ autoplay: true }));
+    notify(`${err.message} Press play to try again.`);
   }
 }
 
-let lastSentence = 0;
-function currentSentence() { return lastSentence; }
+function requestSpeech(speed, signal) {
+  return postJSON("/api/speech", { text: passage.text, voice: voices.current.id, speed }, { signal });
+}
+
+// The download is made at the speed being heard, not the speed the audio was
+// first made at.
+$("download-btn").addEventListener("click", async (event) => {
+  if (!passage || Math.abs(player.speed - player.synthesizedSpeed) < 0.01) return;
+  event.preventDefault();
+  const link = $("download-btn");
+  link.setAttribute("aria-disabled", "true");
+  try {
+    const speech = await requestSpeech(player.speed);
+    const save = document.createElement("a");
+    save.href = speech.audio_url;
+    save.download = speech.download_name || "canto-reader.mp3";
+    document.body.appendChild(save);
+    save.click();
+    save.remove();
+  } catch (err) {
+    notify(err.message);
+  } finally {
+    link.removeAttribute("aria-disabled");
+  }
+});
 
 // -- words -------------------------------------------------------------------
 
-function selectWord(index) {
+function selectWord(index, token = null) {
   const word = passage?.words[index];
   if (!word || !word.lookup) return;
   view.select(index);
-  wordPanel.show(word.start, word.end);
+  english.setSelected(view.sentenceOfToken(word.start));
+  wordPanel.show(word.start, word.end, { anchor: token ?? word.start });
 }
 
 // -- top bar -----------------------------------------------------------------
@@ -231,13 +263,14 @@ document.addEventListener("keydown", (event) => {
     if (voices.isOpen) { voices.close(); return; }
     if (document.body.dataset.state === "composing" && passage) { setState("reading"); return; }
     view.clearSelection();
+    english.setSelected(null);
     wordPanel.clear();
     return;
   }
   if (isTyping(event) || event.ctrlKey || event.metaKey || event.altKey) return;
   if (document.body.dataset.state !== "reading") return;
   const target = event.target;
-  const onButton = target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement;
+  const onButton = target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement || target?.tagName === "SUMMARY";
   const actions = {
     " ": () => player.toggle(),
     ArrowLeft: () => player.jumpSentence(-1),
@@ -258,14 +291,6 @@ document.addEventListener("keydown", (event) => {
   action();
 });
 
-// Track the sentence being spoken so a voice change can resume there.
-const audio = $("audio");
-audio.addEventListener("timeupdate", () => {
-  const time = audio.currentTime;
-  document.querySelectorAll(".sentence.speaking").forEach((s) => { lastSentence = Number(s.dataset.s); });
-  if (!document.querySelector(".sentence.speaking") && time === 0) lastSentence = 0;
-});
-
 // -- start -------------------------------------------------------------------
 
 (async function start() {
@@ -277,7 +302,9 @@ audio.addEventListener("timeupdate", () => {
   try {
     const status = await getJSON("/api/status");
     if (!status.dictionary.available) notify(`Word lookup is off: ${status.dictionary.message}`);
+    else if (!status.dictionary.complete) notify(`Word lookup is limited: ${status.dictionary.message}`);
     else if (!status.speech.configured) notify("Reading aloud is off: Google Text-to-Speech credentials are missing from .env.");
+    else if (!status.english.configured) notify("The English is off: ANTHROPIC_API_KEY is missing from .env.");
   } catch (_err) {
     // The app works without the status check.
   }

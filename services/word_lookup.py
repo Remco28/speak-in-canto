@@ -8,6 +8,7 @@ the sentence comes first.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from services.lexicon import Entry, Example, Lexicon, is_low_value_sense
@@ -80,6 +81,32 @@ def readings_for(lexicon: Lexicon, word: str, context_jyutping: str = "") -> lis
     return readings
 
 
+_VARIANT_RE = re.compile(r"^(?:old |archaic |japanese )?variant of ([\u3400-\u9fff\uf900-\ufaff]+)")
+
+
+def follow_variants(lexicon: Lexicon, readings: list[Reading]) -> list[Reading]:
+    """A reading whose only senses are "variant of 著" gains 著's senses, so
+    the panel never stops at a cross-reference."""
+    for reading in readings:
+        if any(not is_low_value_sense(s.text) for s in reading.senses):
+            continue
+        for sense in list(reading.senses):
+            match = _VARIANT_RE.match(sense.text.lower())
+            if not match:
+                continue
+            target = readings_for(lexicon, match.group(1), reading.jyutping)
+            if target:
+                best = target[0]
+                reading.senses.extend(
+                    Sense(text=f"{t.text} (as {match.group(1)})", source=t.source, part_of_speech=t.part_of_speech, example=t.example)
+                    for t in best.senses[:4]
+                )
+                if not reading.jyutping:
+                    reading.jyutping = best.jyutping
+            break
+    return readings
+
+
 def _ordered_entries(entries: list[Entry]) -> list[Entry]:
     # General senses first (CC-Canto's adapted entries carry Jyutping, then
     # CC-CEDICT), then CC-Canto's own additions, which are mostly slang and
@@ -111,5 +138,13 @@ def _normalize(jyutping: str) -> str:
     return " ".join((jyutping or "").lower().split())
 
 
+_LABEL_RE = re.compile(r"^\((?:verb|noun|adjective|adverb|classifier|particle|interjection|pronoun|cantonese|slang|colloquial)\)\s*", re.I)
+
+
 def _fold(text: str) -> str:
-    return "".join(ch for ch in text.lower() if ch.isalnum())
+    """A key for spotting the same sense said twice: '(verb) drink tea' and
+    'to drink tea' fold to the same thing."""
+    text = _LABEL_RE.sub("", text.lower()).strip()
+    if text.startswith("to "):
+        text = text[3:]
+    return "".join(ch for ch in text if ch.isalnum())

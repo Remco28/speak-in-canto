@@ -1,12 +1,16 @@
-// The word panel: what the selected word means, how it's said here, its
-// meaning in this sentence, other words the character belongs to, and audio.
+// The word panel: the selected word, how it's said here, what it means in
+// this sentence (with the dictionary sense that fits moved to the top),
+// dictionary senses with examples, audio, and other words with the same
+// character.
 
 import { el, icon, postJSON } from "./util.js";
 
-export function createWordPanel({ body, wordAudio, getPassage, getVoice, onPlayFrom, onPickRange, onBeforeSpeak }) {
-  let current = null;       // {start, end} token range
+const SENSES_SHOWN = 5;
+
+export function createWordPanel({ body, wordAudio, getPassage, getVoice, getSync, onPlayFrom, onPickRange, onBeforeSpeak }) {
+  let current = null;       // {start, end, anchor}
   let lastData = null;
-  let controller = null;    // aborts a lookup that's been superseded
+  let controller = null;    // aborts a lookup that has been superseded
   const meaningCache = new Map();
 
   function clear() {
@@ -16,10 +20,10 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, onPlayF
     body.replaceChildren(el("p", { class: "empty-hint", text: "Click any word in the passage to see what it means." }));
   }
 
-  async function show(start, end, { speak = true } = {}) {
+  async function show(start, end, { speak = true, anchor = start } = {}) {
     const passage = getPassage();
     if (!passage) return;
-    current = { start, end };
+    current = { start, end, anchor };
     controller?.abort();
     controller = new AbortController();
     const signal = controller.signal;
@@ -27,7 +31,7 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, onPlayF
 
     let data;
     try {
-      data = await postJSON("/api/word", { text: passage.text, start, end }, { signal });
+      data = await postJSON("/api/word", { text: passage.text, start, end, anchor }, { signal });
     } catch (err) {
       if (err.name === "AbortError") return;
       body.replaceChildren(el("p", { class: "error-line", text: err.message }));
@@ -39,18 +43,36 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, onPlayF
     loadMeaning(data, signal);
   }
 
+  // -- rendering -------------------------------------------------------------
+
+  function playLabel() {
+    return getSync() === "character" ? "Play from this word" : "Play this sentence";
+  }
+
   function render(data) {
-    const head = el("div", { class: "word-head" },
-      el("span", { class: "word-hanzi", lang: "zh-HK", text: data.written }),
-      el("button", {
-        type: "button", class: "btn ghost icon-only", title: "Say the word (W)",
-        onclick: () => speakWord(data),
-      }, icon("volume-2", "icon-lg"), el("span", { class: "visually-hidden", text: "Say the word" })),
-    );
-    const parts = [head];
-    if (data.jyutping) parts.push(el("div", { class: "word-jyutping", text: data.jyutping }));
+    const speakBtn = el("button", {
+      type: "button", class: "btn ghost icon-only", id: "word-speak", title: "Say the word (W)",
+      onclick: () => speakWord(data),
+    }, icon("volume-2", "icon-lg"), el("span", { class: "visually-hidden", text: "Say the word" }));
+    const playBtn = el("button", {
+      type: "button", class: "btn small", id: "word-play", title: `${playLabel()} (P)`,
+      onclick: () => onPlayFrom(data.start),
+    }, icon("play"), el("span", { text: playLabel() }));
+
+    const parts = [
+      el("div", { class: "word-head" },
+        el("span", { class: "word-hanzi", lang: "zh-HK", text: data.written }),
+        speakBtn,
+        el("span", { class: "spacer" }),
+        playBtn,
+      ),
+    ];
+    if (data.jyutping) parts.push(el("div", { class: "word-jyutping", lang: "yue-Latn", text: data.jyutping }));
     if (data.traditional && data.traditional !== data.written) {
-      parts.push(el("div", { class: "word-written caption" }, "Traditional form: ", el("span", { lang: "zh-HK", text: data.traditional })));
+      parts.push(el("div", { class: "word-written" },
+        el("span", { class: "caption", text: "Traditional form " }),
+        el("span", { lang: "zh-HK", class: "word-written-form", text: data.traditional }),
+      ));
     }
     parts.push(el("div", { class: "word-context", id: "word-meaning" },
       el("span", { class: "caption", text: "In this sentence" }),
@@ -61,120 +83,189 @@ export function createWordPanel({ body, wordAudio, getPassage, getVoice, onPlayF
       parts.push(el("p", { class: "caption", text: "Not in the dictionary as one word. Its characters:" }));
       parts.push(el("ul", { class: "word-parts" }, data.parts.map((part) => el("li", {},
         el("span", { lang: "zh-HK", class: "part-hanzi", text: part.written }),
-        el("span", { class: "part-jyutping", text: part.jyutping }),
+        el("span", { class: "part-jyutping", lang: "yue-Latn", text: part.jyutping }),
         el("span", { text: part.senses.length ? part.senses.join("; ") : "not in the dictionary" }),
       ))));
     } else if (!data.readings.length) {
       parts.push(el("p", { class: "empty-hint", text: "Not in the dictionary." }));
     }
+
+    const several = data.readings.length > 1;
     data.readings.forEach((reading, index) => {
-      const shown = index < 3;
-      const block = readingBlock(reading, shown ? 5 : 3);
-      if (shown) parts.push(block);
+      if (index < 3) parts.push(readingBlock(reading, several, index === 0));
       else if (index === 3) {
         parts.push(el("details", { class: "reading more" },
           el("summary", { text: `${data.readings.length - 3} other readings` }),
-          data.readings.slice(3).map((r) => readingBlock(r, 3)),
+          data.readings.slice(3).map((r) => readingBlock(r, true, false)),
         ));
       }
     });
 
-    parts.push(el("div", { class: "word-actions" },
-      el("button", {
-        type: "button", class: "btn", title: "Play the passage from this word (P)",
-        onclick: () => onPlayFrom(data.start),
-      }, icon("play"), "Play from here"),
-    ));
+    if (data.other_forms?.length) {
+      parts.push(el("div", { class: "word-others" },
+        el("span", { class: "caption", text: `The simplified ${data.written} can also stand for` }),
+        el("ul", { class: "word-parts" }, data.other_forms.map((form) => el("li", {},
+          el("span", { lang: "zh-HK", class: "part-hanzi", text: form.form }),
+          el("span", { class: "part-jyutping", lang: "yue-Latn", text: form.jyutping }),
+          el("span", { text: form.senses.join("; ") }),
+        ))),
+      ));
+    }
 
     if (data.others.length) {
       parts.push(el("div", { class: "word-others" },
-        el("span", { class: "caption", text: "Other words here" }),
+        el("span", { class: "caption", text: "Words with this character" }),
         el("div", { class: "chips" }, data.others.map((other) => el("button", {
           type: "button", class: "chip", "aria-pressed": other.start === data.start && other.end === data.end ? "true" : "false",
-          title: other.jyutping || "",
-          onclick: () => { onPickRange(other.start, other.end); show(other.start, other.end); },
-        }, el("span", { lang: "zh-HK", text: other.written }), other.jyutping ? ` ${other.jyutping}` : ""))),
+          onclick: () => { onPickRange(other.start, other.end); show(other.start, other.end, { anchor: data.anchor }); },
+        }, el("span", { lang: "zh-HK", text: other.written }), other.jyutping ? el("span", { class: "chip-jp", text: other.jyutping }) : null))),
       ));
     }
     body.replaceChildren(...parts);
   }
 
-  function senseItem(sense) {
-    const item = el("li", {}, el("span", { text: sense.text }));
-    if (sense.example) {
-      item.appendChild(el("details", { class: "example" },
-        el("summary", { text: "Example" }),
-        el("div", { class: "example-zh", lang: "zh-HK", text: sense.example.cantonese }),
-        el("div", { class: "example-jp caption", text: sense.example.jyutping }),
-        el("div", { class: "example-en", text: sense.example.english }),
+  function readingBlock(reading, showHead, first) {
+    const pos = [...new Set(reading.senses.map((s) => s.pos).filter(Boolean))].join(", ");
+    const block = el("div", { class: "reading", "data-first": first ? "true" : null });
+    if (showHead || pos) {
+      block.appendChild(el("div", { class: "reading-head" },
+        showHead ? el("span", { class: "reading-jyutping", lang: "yue-Latn", text: reading.jyutping || "No Jyutping listed" }) : null,
+        showHead && reading.matches_context ? el("span", { class: "caption", text: "as read here" }) : null,
+        pos ? el("span", { class: "caption pos", text: pos }) : null,
       ));
     }
-    return item;
-  }
-
-  function readingBlock(reading, limit) {
-    const pos = [...new Set(reading.senses.map((s) => s.pos).filter(Boolean))].join(", ");
-    const block = el("div", { class: "reading" },
-      el("div", { class: "reading-head" },
-        el("span", { class: "reading-jyutping", text: reading.jyutping || "No Jyutping listed" }),
-        reading.matches_context ? el("span", { class: "caption", text: "as read here" }) : null,
-        pos ? el("span", { class: "caption pos", text: pos }) : null,
-      ),
-      el("ol", {}, reading.senses.slice(0, limit).map(senseItem)),
-    );
-    if (reading.senses.length > limit) {
+    block.appendChild(el("ol", { class: "senses" }, reading.senses.slice(0, SENSES_SHOWN).map(senseItem)));
+    if (reading.senses.length > SENSES_SHOWN) {
       block.appendChild(el("details", { class: "reading more" },
-        el("summary", { text: `${reading.senses.length - limit} more` }),
-        el("ol", { start: limit + 1 }, reading.senses.slice(limit).map(senseItem)),
+        el("summary", { text: `${reading.senses.length - SENSES_SHOWN} more` }),
+        el("ol", { class: "senses", start: SENSES_SHOWN + 1 }, reading.senses.slice(SENSES_SHOWN).map(senseItem)),
       ));
     }
     return block;
   }
 
-  async function loadMeaning(data, signal) {
-    const passage = getPassage();
-    const key = `${passage.text.length}:${passage.id}:${data.start}:${data.end}`;
-    const slot = () => body.querySelector("#word-meaning");
-    const fill = (node) => slot()?.replaceChildren(el("span", { class: "caption", text: "In this sentence" }), node);
-    if (meaningCache.has(key)) {
-      fill(el("span", { text: meaningCache.get(key) }));
-      return;
+  function senseItem(sense) {
+    const item = el("li", { "data-sense": sense.text }, el("span", { class: "sense-text", text: sense.text }));
+    if (sense.example) {
+      const ex = sense.example;
+      item.appendChild(el("details", { class: "example" },
+        el("summary", { text: "Example" }),
+        el("div", { class: "example-line" },
+          el("span", { class: "example-zh", lang: "zh-HK", text: ex.cantonese }),
+          el("button", {
+            type: "button", class: "btn ghost icon-only", title: "Say the example",
+            onclick: (event) => sayText(ex.cantonese, event.currentTarget),
+          }, icon("volume-2"), el("span", { class: "visually-hidden", text: "Say the example" })),
+        ),
+        el("div", { class: "example-jp", lang: "yue-Latn", text: ex.jyutping }),
+        el("div", { class: "example-en", text: ex.english }),
+      ));
     }
-    try {
-      const result = await postJSON("/api/word/meaning", { text: passage.text, start: data.start, end: data.end }, { signal });
-      meaningCache.set(key, result.meaning);
-      fill(el("span", { text: result.meaning }));
-    } catch (err) {
-      if (err.name === "AbortError") return;
-      fill(el("span", { class: "caption", text: err.message }));
-    }
+    return item;
   }
 
-  async function speakWord(data) {
-    const voice = getVoice();
-    if (!voice) return;
+  // -- meaning in this sentence ------------------------------------------------
+
+  async function loadMeaning(data, signal) {
+    const passage = getPassage();
+    const key = `${passage.id}:${data.start}:${data.end}`;
+    let result = meaningCache.get(key);
+    if (!result) {
+      try {
+        result = await postJSON("/api/word/meaning", { text: passage.text, start: data.start, end: data.end }, { signal });
+        meaningCache.set(key, result);
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        fillMeaning(null, err.message);
+        return;
+      }
+    }
+    if (lastData !== data) return;
+    fillMeaning(result);
+    if (result.sense_text) promoteSense(result.sense_text);
+  }
+
+  function fillMeaning(result, errorText = "") {
+    const slot = body.querySelector("#word-meaning");
+    if (!slot) return;
+    if (!result) {
+      slot.replaceChildren(el("span", { class: "caption", text: "In this sentence" }), el("span", { class: "caption", text: errorText }));
+      return;
+    }
+    slot.classList.toggle("unsure", !result.sure);
+    const parts = [
+      el("span", { class: "caption", text: result.sure ? "In this sentence" : "Possibly, in this sentence" }),
+      el("span", { text: result.meaning }),
+    ];
+    if (result.spoken) {
+      parts.push(el("span", { class: "word-spoken" }, el("span", { class: "caption", text: "In everyday speech: " }), el("span", { lang: "zh-HK", text: result.spoken })));
+    }
+    slot.replaceChildren(...parts);
+  }
+
+  // Move the sense that fits this sentence to the top of the first reading.
+  function promoteSense(text) {
+    const list = body.querySelector('.reading[data-first="true"] ol.senses');
+    if (!list) return;
+    const item = [...body.querySelectorAll('.reading[data-first="true"] li')].find((li) => li.dataset.sense === text);
+    if (!item) return;
+    item.classList.add("fits");
+    item.querySelector(".sense-text")?.after(el("span", { class: "fits-tag", text: "fits here" }));
+    list.prepend(item);
+  }
+
+  // -- audio -------------------------------------------------------------------
+
+  function setBusy(button, busy) {
+    if (!button) return;
+    const use = button.querySelector("svg use");
+    if (use) use.setAttribute("href", `${window.CANTO.sprite}#i-${busy ? "loader-circle" : "volume-2"}`);
+    button.querySelector("svg")?.classList.toggle("spin", busy);
+  }
+
+  async function playAudio(request, button) {
     onBeforeSpeak();
+    setBusy(button, true);
     try {
-      const result = await postJSON("/api/word/speak", {
-        text: getPassage().text, start: data.start, end: data.end, voice: voice.id,
-      });
+      const result = await request();
       wordAudio.src = result.audio_url;
       await wordAudio.play();
     } catch (err) {
-      if (err.name === "NotAllowedError") return;
-      const slot = body.querySelector(".word-head");
-      if (slot && !body.querySelector(".speak-error")) {
-        slot.after(el("p", { class: "error-line caption speak-error", text: err.message || "Couldn't play the word." }));
-      }
+      if (err.name === "NotAllowedError" || err.name === "AbortError") return;
+      const head = body.querySelector(".word-head");
+      body.querySelector(".speak-error")?.remove();
+      head?.after(el("p", { class: "error-line caption speak-error", text: err.message || "Couldn't play that." }));
+    } finally {
+      setBusy(button, false);
     }
+  }
+
+  function speakWord(data) {
+    const voice = getVoice();
+    if (!voice) return;
+    playAudio(() => postJSON("/api/word/speak", {
+      text: getPassage().text, start: data.start, end: data.end, voice: voice.id,
+    }), body.querySelector("#word-speak"));
+  }
+
+  function sayText(text, button) {
+    const voice = getVoice();
+    if (!voice) return;
+    playAudio(() => postJSON("/api/say", { text, voice: voice.id }), button);
+  }
+
+  function refreshPlayLabel() {
+    const button = body.querySelector("#word-play");
+    if (!button) return;
+    button.querySelector("span").textContent = playLabel();
+    button.title = `${playLabel()} (P)`;
   }
 
   return {
     show,
     clear,
-    speakCurrent: () => {
-      if (lastData) speakWord(lastData);
-    },
+    refreshPlayLabel,
+    speakCurrent: () => { if (lastData) speakWord(lastData); },
     get current() { return current; },
   };
 }

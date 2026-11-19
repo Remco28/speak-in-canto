@@ -19,6 +19,7 @@ import warnings
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")  # jieba imports pkg_resources
@@ -108,16 +109,26 @@ class Analysis:
         }
 
 
+# Characters that OpenCC treats as simplified but that written Cantonese uses
+# as they are (睇吓, 試吓). They are converted only in clearly simplified text.
+CANTONESE_AS_IS = set("吓")
+
+
 @dataclass
 class Analyzer:
     segmenter_words: Path
     overrides_path: Path | None
     cache_dir: Path
+    # Returns the dictionary if it has loaded, else None. Used to check
+    # word readings; analysis still works without it.
+    lexicon_provider: Callable[[], Lexicon | None] | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _segmenter: jieba.Tokenizer | None = None
     _jyutping: object | None = None
     _s2hk: opencc.OpenCC | None = None
     _hk2s: opencc.OpenCC | None = None
+    _override_words: set = field(default_factory=set)
+    _overrides_first_chars: set = field(default_factory=set)
     _cache: OrderedDict = field(default_factory=OrderedDict)
 
     # -- setup -------------------------------------------------------------
@@ -126,6 +137,8 @@ class Analyzer:
         if self._segmenter is not None:
             return
         overrides = self._read_overrides()
+        self._override_words = set(overrides)
+        self._overrides_first_chars = {w[0] for w in overrides if w}
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         if self.segmenter_words.exists():
             segmenter = jieba.Tokenizer(dictionary=str(self.segmenter_words))
@@ -159,60 +172,110 @@ class Analyzer:
     def analyze(self, raw_text: str) -> Analysis:
         text = normalize(raw_text)
         key = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        lexicon = self.lexicon_provider() if self.lexicon_provider else None
+        cache_key = (key, lexicon is not None)
         with self._lock:
-            if key in self._cache:
-                self._cache.move_to_end(key)
-                return self._cache[key]
+            if cache_key in self._cache:
+                self._cache.move_to_end(cache_key)
+                return self._cache[cache_key]
             self._load()
-            analysis = self._analyze(text, key)
+            analysis = self._analyze(text, key, lexicon)
+            key = cache_key
             self._cache[key] = analysis
             while len(self._cache) > 24:
                 self._cache.popitem(last=False)
             return analysis
 
-    def _analyze(self, text: str, key: str) -> Analysis:
+    def _analyze(self, text: str, key: str, lexicon: Lexicon | None = None) -> Analysis:
         tokens = tokenize(text)
 
-        converted = self._s2hk.convert(text)
-        if len(converted) != len(text):  # never expected; keep positions safe
-            converted = text
-        # s2hk also swaps some traditional characters for Hong Kong variants
-        # (溫 -> 温). Take its answer only where the pasted character is a
-        # simplified one, i.e. one that the reverse conversion leaves alone.
         simplified_view = self._hk2s.convert(text)
-        chars = list(converted)
-        changed = 0
-        han_count = 0
-        for token in tokens:
-            if token.kind == "han":
-                han_count += 1
-                i = token.start
-                if chars[i] != text[i] and simplified_view[i] != text[i]:
-                    chars[i] = text[i]
-                token.analysis = chars[i]
-                changed += token.analysis != token.text
-        converted = "".join(chars)
-        script = "none" if not han_count else "traditional" if not changed else (
-            "simplified" if changed * 5 >= han_count or changed >= 3 else "mixed"
-        )
-
-        # Jyutping in context: over the whole converted passage at once.
-        readings = self._jyutping.get_jyutping_list(converted)
-        if len(readings) == len(converted):
-            for token in tokens:
-                if token.kind == "han":
-                    token.jyutping = readings[token.start][1] or ""
+        direct = self._s2hk.convert(text)
+        # Converting the all-simplified view back lets OpenCC's phrase table
+        # see whole phrases in mixed text (頭发 -> 头发 -> 頭髮, not 頭發).
+        traditional_view = self._s2hk.convert(simplified_view)
+        if len(simplified_view) != len(text) or len(direct) != len(text) or len(traditional_view) != len(text):
+            simplified_view = direct = traditional_view = text  # never expected; keep positions safe
+        converted = direct
+        # Decide from the whole passage. A character is simplified-looking if
+        # s2hk changes it and hk2s leaves it alone; traditional-looking if
+        # hk2s changes it. s2hk also swaps some traditional characters for
+        # Hong Kong variants (溫 -> 温); those are never taken.
+        han = [t for t in tokens if t.kind == "han"]
+        looks_simplified = [t for t in han if direct[t.start] != t.text and simplified_view[t.start] == t.text]
+        looks_traditional = sum(1 for t in han if simplified_view[t.start] != t.text)
+        strong = [t for t in looks_simplified if t.text not in CANTONESE_AS_IS]
+        if not han:
+            script = "none"
+        elif not strong:
+            script = "traditional"
         else:
-            for token in tokens:
-                if token.kind == "han":
-                    token.jyutping = self._jyutping.get_jyutping_list(token.analysis)[0][1] or ""
+            script = "mixed" if looks_traditional else "simplified"
+        clearly = script == "simplified" and len(strong) >= 3
+        convert = {t.start for t in looks_simplified if t.text not in CANTONESE_AS_IS or clearly}
+        chars = list(text)
+        changed = 0
+        for token in han:
+            if token.start in convert:
+                chars[token.start] = traditional_view[token.start]
+            token.analysis = chars[token.start]
+            changed += token.analysis != token.text
+        converted = "".join(chars)
 
         words = self._segment(tokens)
+        self._read_words(tokens, words)
+        if lexicon is not None:
+            self._check_word_readings(tokens, words, lexicon)
         sentences = split_sentences(tokens)
         return Analysis(
             id=key, text=text, tokens=tokens, words=words, sentences=sentences,
             script=script, converted=bool(changed),
         )
+
+    def _read_words(self, tokens: list[Token], words: list[Word]) -> None:
+        """Jyutping word by word. The words are joined with spaces so that
+        ToJyutping, which matches greedily, can't read across a word boundary
+        (我｜會｜長高 must not become 會長 wui6 zoeng2)."""
+        han_words = [w for w in words if w.lookup]
+        if not han_words:
+            return
+        joined = " ".join("".join(t.analysis for t in tokens[w.start:w.end]) for w in han_words)
+        readings = self._jyutping.get_jyutping_list(joined)
+        if len(readings) != len(joined):
+            readings = [(c, None) for c in joined]
+        pos = 0
+        for word in han_words:
+            for token in tokens[word.start:word.end]:
+                token.jyutping = readings[pos][1] or ""
+                pos += 1
+            pos += 1  # the space
+
+    def _check_word_readings(self, tokens: list[Token], words: list[Word], lexicon: Lexicon) -> None:
+        """ToJyutping matches greedily and its word list has gaps (行長, 長高,
+        表面). For each word of two or more characters, if the dictionaries
+        list readings and ToJyutping's isn't one of them, use the dictionary's
+        (words.hk first, then CC-Canto, then CC-CEDICT)."""
+        for word in words:
+            if not word.lookup or word.end - word.start < 2:
+                continue
+            span = tokens[word.start:word.end]
+            if span[0].text in self._overrides_first_chars and "".join(t.analysis for t in span) in self._override_words:
+                continue
+            current = " ".join(t.jyutping for t in span)
+            form = "".join(t.analysis or t.text for t in span)
+            readings: list[str] = []
+            for candidate in lookup_forms(form):
+                for entry in sorted(lexicon.entries(candidate), key=lambda e: ("words.hk", "cc-canto", "cc-cedict").index(e.source)):
+                    if entry.jyutping and entry.jyutping not in readings:
+                        readings.append(entry.jyutping)
+                if readings:
+                    break
+            if not readings or current in readings:
+                continue
+            syllables = readings[0].split()
+            if len(syllables) == len(span):
+                for token, syllable in zip(span, syllables):
+                    token.jyutping = syllable
 
     def _segment(self, tokens: list[Token]) -> list[Word]:
         words: list[Word] = []
@@ -225,7 +288,7 @@ class Analyzer:
                     j += 1
                 run = "".join(t.analysis for t in tokens[i:j])
                 pos = i
-                for piece in self._segmenter.cut(run, HMM=False):
+                for piece in _merge_numerals(self._segmenter.lcut(run, HMM=False)):
                     words.append(Word(start=pos, end=pos + len(piece), lookup=True))
                     for t in tokens[pos:pos + len(piece)]:
                         t.word = len(words) - 1
@@ -240,21 +303,46 @@ class Analyzer:
 
     # -- words -------------------------------------------------------------
 
-    def other_words(self, analysis: Analysis, lexicon: Lexicon, start: int, end: int, limit: int = 8) -> list[tuple[int, int]]:
-        """Dictionary words that contain the first selected character."""
-        if analysis.tokens[start].kind != "han":
+    def other_words(
+        self, analysis: Analysis, lexicon: Lexicon, anchor: int, selected: tuple[int, int], limit: int = 8,
+    ) -> list[tuple[int, int]]:
+        """Dictionary words that contain the clicked character. Words that fit
+        the sentence's word boundaries come first; words that straddle a
+        boundary (去飲 in 去｜飲茶) come last."""
+        if analysis.tokens[anchor].kind != "han":
             return []
-        run_start, run_end = analysis.han_run(start)
-        spans: list[tuple[int, int]] = []
+        run_start, run_end = analysis.han_run(anchor)
+        boundaries = {w.start for w in analysis.words} | {w.end for w in analysis.words}
         longest = min(lexicon.max_word_length, 8)
-        for a in range(max(run_start, start - longest + 1), start + 1):
-            for b in range(start + 1, min(run_end, a + longest) + 1):
+        spans: list[tuple[int, int]] = []
+        for a in range(max(run_start, anchor - longest + 1), anchor + 1):
+            for b in range(anchor + 1, min(run_end, a + longest) + 1):
                 if any(lexicon.has(form) for form in lookup_forms(analysis.word_text(a, b, analysis_form=True))):
                     spans.append((a, b))
-        if (start, end) not in spans:
-            spans.append((start, end))
-        spans.sort(key=lambda s: (-(s[1] - s[0]), s[0]))
+        if selected not in spans:
+            spans.append(selected)
+
+        def rank(span: tuple[int, int]) -> tuple:
+            a, b = span
+            fits = a in boundaries and b in boundaries
+            return (span != selected, not fits, -(b - a), a)
+
+        spans.sort(key=rank)
         return spans[:limit]
+
+
+NUMERALS = set("零〇一二三四五六七八九十百千萬万億亿兩两廿卅幾几")
+
+
+def _merge_numerals(pieces: list[str]) -> list[str]:
+    """十｜二｜度 -> 十二｜度: a run of numeral-only pieces is one number."""
+    out: list[str] = []
+    for piece in pieces:
+        if out and all(c in NUMERALS for c in piece) and all(c in NUMERALS for c in out[-1]):
+            out[-1] += piece
+        else:
+            out.append(piece)
+    return out
 
 
 _t2tw = None
@@ -289,10 +377,51 @@ def normalize(text: str) -> str:
 
 
 def _is_word_char(char: str) -> bool:
+    """Letters and digits of Latin-like scripts, including accented letters
+    and full-width digits and letters (ａ, ３)."""
     if char.isascii():
         return char.isalnum()
+    if is_han(char):
+        return False
     category = unicodedata.category(char)
-    return category[0] in ("L", "N") and not is_han(char) and unicodedata.east_asian_width(char) in ("F", "Na", "N", "H")
+    if category[0] == "N":
+        return True
+    if category[0] == "L":
+        name = unicodedata.name(char, "")
+        return "LATIN" in name or "FULLWIDTH" in name or "GREEK" in name or "CYRILLIC" in name
+    return False
+
+
+def _is_digit(char: str) -> bool:
+    return unicodedata.category(char) == "Nd"
+
+
+# Inside a run of letters and digits: decimal points, thousands separators,
+# times and ranges between digits (2.5, 1,000, 3:30, ３．５, 15-20), and
+# apostrophes, hyphens and dots between letters (don't, Wi-Fi, U.S.).
+_INNER_DIGIT = set(".,:．，：-–")
+_INNER_LETTER = set(".'’-")
+# Units that belong to the number before them.
+_UNIT_SUFFIX = ("°C", "°F", "℃", "℉", "°", "%", "％")
+REGIONAL = range(0x1F1E6, 0x1F200)
+
+
+def _cluster_end(text: str, i: int) -> int:
+    """End of the user-perceived character starting at i: combining marks,
+    variation selectors, skin tones, zero-width joins, keycaps and flag pairs."""
+    n = len(text)
+    j = i + 1
+    if ord(text[i]) in REGIONAL and j < n and ord(text[j]) in REGIONAL:
+        return j + 1
+    while j < n:
+        c = text[j]
+        if unicodedata.category(c) in ("Mn", "Me", "Mc") or c in JOINERS or ord(c) in SKIN_TONES or c == "\u20e3":
+            j += 1
+        elif text[j - 1] == "\u200d":
+            j += 1
+        else:
+            break
+    return j
 
 
 def tokenize(text: str) -> list[Token]:
@@ -313,15 +442,23 @@ def tokenize(text: str) -> list[Token]:
         elif is_han(char):
             tokens.append(Token(char, "han", i))
             i += 1
-        elif _is_word_char(char):
-            j = i + 1
+        elif _is_word_char(char) and not (i + 1 < n and text[i + 1] in ("\ufe0f", "\u20e3")):
+            j = _cluster_end(text, i)
             while j < n:
-                if _is_word_char(text[j]):
+                c = text[j]
+                if _is_word_char(c):
+                    j = _cluster_end(text, j)
+                elif j + 1 < n and _is_digit(text[j - 1]) and _is_digit(text[j + 1]) and c in _INNER_DIGIT:
                     j += 1
-                elif text[j] in ".'’-" and j + 1 < n and _is_word_char(text[j + 1]) and _is_word_char(text[j - 1]):
+                elif j + 1 < n and text[j - 1].isalpha() and text[j + 1].isalpha() and c in _INNER_LETTER:
                     j += 1
                 else:
                     break
+            if _is_digit(text[j - 1]):
+                for unit in _UNIT_SUFFIX:
+                    if text.startswith(unit, j):
+                        j += len(unit)
+                        break
             run = text[i:j]
             kind = "latin" if any(c.isalpha() for c in run) else "num"
             tokens.append(Token(run, kind, i))
@@ -332,13 +469,22 @@ def tokenize(text: str) -> list[Token]:
                 tokens.append(Token(char, "punct", i))
                 i += 1
                 continue
-            # Emoji and other symbols, with their modifiers and joiners.
-            j = i + 1
-            while j < n and (text[j] in JOINERS or ord(text[j]) in SKIN_TONES or (text[j - 1] == "‍")):
-                j += 1
+            j = _cluster_end(text, i)
             tokens.append(Token(text[i:j], "other", i))
             i = j
     return tokens
+
+
+def _ends_sentence(tokens: list[Token], i: int) -> bool:
+    token = tokens[i]
+    if token.kind != "punct":
+        return False
+    if token.text in SENTENCE_END:
+        return True
+    # A plain "." ends a sentence in chat text (我去啦.你呢) unless it sits
+    # between Latin letters or digits, which the tokenizer has already kept
+    # inside the word.
+    return token.text in (".", "．") and (i + 1 == len(tokens) or tokens[i + 1].kind in ("han", "space", "newline", "other"))
 
 
 def split_sentences(tokens: list[Token]) -> list[tuple[int, int]]:
@@ -368,10 +514,19 @@ def split_sentences(tokens: list[Token]) -> list[tuple[int, int]]:
                 i += 1
                 continue
             start = i
-        if token.kind == "punct" and token.text in SENTENCE_END:
+        if _ends_sentence(tokens, i):
             j = i + 1
-            while j < n and tokens[j].kind == "punct" and (tokens[j].text in CLOSERS or tokens[j].text in SENTENCE_END):
+            while j < n and tokens[j].kind == "punct" and (tokens[j].text in CLOSERS or tokens[j].text in SENTENCE_END or tokens[j].text in ".．"):
                 j += 1
+            # A reaction emoji right after the sentence belongs to it (好呀！👍).
+            k = j
+            while k < n and tokens[k].kind == "space":
+                k += 1
+            while k < n and tokens[k].kind == "other":
+                j = k + 1
+                k = j
+                while k < n and tokens[k].kind == "space":
+                    k += 1
             close(j)
             i = j
             continue

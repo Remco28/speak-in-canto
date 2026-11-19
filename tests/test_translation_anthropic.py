@@ -77,6 +77,19 @@ class AnthropicTranslationServiceTests(unittest.TestCase):
         client = FakeClient(_response(self.translation_json((1, "Hi"))))
         result = _service(client).translate_sentences(["你好", "👍"])
         self.assertEqual(result.sentences, ["Hi", ""])
+        self.assertEqual(len(client.calls), 1)  # nothing to translate in an emoji
+
+    def test_a_missing_sentence_with_words_is_asked_for_again(self):
+        responses = [
+            _response(self.translation_json((1, "Hi"))),
+            _response(self.translation_json((2, "Let's eat."))),
+        ]
+        client = FakeClient()
+        client._create = lambda **kw: (client.calls.append(kw), responses.pop(0))[1]
+        client.beta.messages.create = client._create
+        result = _service(client).translate_sentences(["你好", "食飯啦"])
+        self.assertEqual(result.sentences, ["Hi", "Let's eat."])
+        self.assertEqual(json.loads(client.calls[1]["messages"][0]["content"])["translate_only"], [2])
 
     def test_bad_json_raises(self):
         with self.assertRaises(TranslationServiceError):
@@ -92,15 +105,24 @@ class AnthropicTranslationServiceTests(unittest.TestCase):
         self.assertIn("smaller parts", str(ctx.exception))
 
     def test_meaning_in_context(self):
-        client = FakeClient(_response(json.dumps({"meaning": "softens the question"})))
-        meaning = _service(client).meaning_in_context("你要唔要嚟呀？", "呀", "aa3")
-        self.assertEqual(meaning, "softens the question")
-        self.assertIn("呀 (said aa3)", client.calls[0]["messages"][0]["content"])
+        client = FakeClient(_response(json.dumps({"meaning": "softens the question", "sense": 2, "sure": True, "spoken": ""})))
+        result = _service(client).meaning_in_context("你要唔要嚟呀？", "呀", "aa3", ["surprise", "softens a question"])
+        self.assertEqual((result.meaning, result.sense, result.sure), ("softens the question", 2, True))
+        content = client.calls[0]["messages"][0]["content"]
+        self.assertIn("呀 (said aa3)", content)
+        self.assertIn("2. softens a question", content)
+
+    def test_meaning_sense_out_of_range_becomes_none(self):
+        client = FakeClient(_response(json.dumps({"meaning": "x", "sense": 9, "sure": False, "spoken": "講 gong2"})))
+        result = _service(client).meaning_in_context("句", "句", "", ["one"])
+        self.assertEqual(result.sense, 0)
+        self.assertFalse(result.sure)
+        self.assertEqual(result.spoken, "講 gong2")
 
     def test_meaning_is_capped_in_length(self):
         long = " ".join(["word"] * 40)
-        client = FakeClient(_response(json.dumps({"meaning": long})))
-        self.assertEqual(len(_service(client).meaning_in_context("句", "句").split()), 20)
+        client = FakeClient(_response(json.dumps({"meaning": long, "sense": 0, "sure": True, "spoken": ""})))
+        self.assertEqual(len(_service(client).meaning_in_context("句", "句").meaning.split()), 20)
 
     def test_timeout(self):
         request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")

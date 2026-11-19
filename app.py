@@ -53,19 +53,21 @@ def create_app(services: Services | None = None) -> Flask:
         data = _path(app.config["DICTIONARY_DIR"])
         cache = _path(app.config["CACHE_DIR"])
         voice = GoogleVoice(timeout_seconds=float(app.config["TTS_TIMEOUT_SECONDS"]))
+        lexicon = LexiconStore(
+            data / "cc-cedict.u8",
+            data / "cc-canto.u8",
+            data / "cc-cedict-canto-readings.u8",
+            data / "wordshk.csv",
+            cache_dir=cache / "lexicon",
+        )
         services = Services(
             analyzer=Analyzer(
                 segmenter_words=data / "segmenter-words.txt",
                 overrides_path=ROOT / "data" / "overrides.tsv",
                 cache_dir=cache / "segmenter",
+                lexicon_provider=lexicon.peek,
             ),
-            lexicon=LexiconStore(
-                data / "cc-cedict.u8",
-                data / "cc-canto.u8",
-                data / "cc-cedict-canto-readings.u8",
-                data / "wordshk.csv",
-                cache_dir=cache / "lexicon",
-            ),
+            lexicon=lexicon,
             voice=voice,
             speech=SpeechService(voice, PieceCache(cache / "speech", max_bytes=int(app.config["SPEECH_CACHE_BYTES"]))),
             config=app.config,

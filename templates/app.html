@@ -22,13 +22,13 @@
       </div>
       <div class="topbar-settings">
         <div class="segmented" role="group" aria-label="Text size">
-          <button type="button" class="seg" data-size="s" title="Smaller text">A</button>
-          <button type="button" class="seg" data-size="m" title="Medium text">A</button>
-          <button type="button" class="seg" data-size="l" title="Larger text">A</button>
+          <button type="button" class="seg" data-size="s" title="Small text" aria-label="Small text">A</button>
+          <button type="button" class="seg" data-size="m" title="Medium text" aria-label="Medium text">A</button>
+          <button type="button" class="seg" data-size="l" title="Large text" aria-label="Large text">A</button>
         </div>
-        <button type="button" class="btn ghost icon-only" id="jyutping-toggle" aria-pressed="true" title="Hide Jyutping (J)">
+        <button type="button" class="btn ghost" id="jyutping-toggle" aria-pressed="true" title="Hide Jyutping (J)">
           <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-eye"/></svg>
-          <span class="visually-hidden">Jyutping</span>
+          <span>Jyutping</span>
         </button>
       </div>
     </header>
@@ -44,7 +44,7 @@
 
     <main class="workspace">
       <section class="composer" data-when="composing" aria-label="Passage">
-        <label class="composer-label" for="passage-input">Paste a passage</label>
+        <label class="composer-label" for="passage-input" id="composer-title">Paste a passage</label>
         <p class="composer-hint">A chat message, a news story, a recipe or a label. Traditional or simplified.</p>
         <textarea id="passage-input" lang="zh-HK" spellcheck="false" placeholder="貼上要讀嘅文字…"></textarea>
         <div class="composer-actions">
@@ -59,8 +59,15 @@
       </section>
 
       <section class="reader" data-when="reading" aria-label="Reader">
-        <div class="passage-scroll" id="passage-scroll">
-          <div class="passage" id="passage" lang="zh-HK"></div>
+        <div class="passage-wrap">
+          <div class="passage-scroll" id="passage-scroll" tabindex="-1">
+            <p class="script-tag caption" id="script-tag" hidden>Simplified characters · Jyutping and the dictionary use the traditional forms</p>
+            <div class="passage" id="passage" lang="zh-HK"></div>
+          </div>
+          <button type="button" class="btn follow-btn" id="follow-btn" hidden>
+            <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons/sprite.svg') }}#i-chevron-down"/></svg>
+            <span>Back to the spoken line</span>
+          </button>
         </div>
         <aside class="side">
           <section class="panel word-panel" aria-labelledby="word-title">

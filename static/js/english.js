@@ -6,6 +6,7 @@ import { el, icon, postJSON } from "./util.js";
 export function createEnglishPanel({ body, button, getPassage, onSentenceClick }) {
   let items = [];
   let speaking = null;
+  let selected = null;
   let loadedFor = null;
   let controller = null;
 
@@ -16,6 +17,8 @@ export function createEnglishPanel({ body, button, getPassage, onSentenceClick }
     loadedFor = null;
     button.disabled = false;
     button.hidden = false;
+    selected = null;
+    body.closest(".panel").classList.remove("loaded");
     body.replaceChildren(el("p", { class: "empty-hint", text: "The English appears here, sentence by sentence." }));
   }
 
@@ -32,6 +35,8 @@ export function createEnglishPanel({ body, button, getPassage, onSentenceClick }
       loadedFor = passage.id;
       render(data);
       button.hidden = true;
+      body.closest(".panel").classList.add("loaded");
+      if (document.activeElement === button || document.activeElement === document.body) items.find(Boolean)?.focus();
     } catch (err) {
       if (err.name === "AbortError") return;
       body.replaceChildren(el("p", { class: "error-line", text: err.message }));
@@ -52,6 +57,18 @@ export function createEnglishPanel({ body, button, getPassage, onSentenceClick }
     });
     body.replaceChildren(list, el("p", { class: "english-meta caption", text: `English by ${modelName(data.model)}` }));
     if (speaking !== null) setSpeaking(speaking);
+    if (selected !== null) setSelected(selected);
+  }
+
+  // The sentence of the selected word, marked more quietly than the spoken one.
+  function setSelected(index) {
+    if (selected !== null) items[selected]?.classList.remove("selected");
+    selected = index;
+    const item = index !== null ? items[index] : null;
+    if (item) {
+      item.classList.add("selected");
+      item.scrollIntoView({ block: "nearest" });
+    }
   }
 
   function modelName(model) {
@@ -75,5 +92,5 @@ export function createEnglishPanel({ body, button, getPassage, onSentenceClick }
 
   button.addEventListener("click", load);
 
-  return { reset, load, setSpeaking, get loaded() { return loadedFor !== null; } };
+  return { reset, load, setSpeaking, setSelected, get loaded() { return loadedFor !== null; } };
 }

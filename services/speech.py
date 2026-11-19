@@ -226,8 +226,11 @@ def _sentence_token_groups(analysis: Analysis) -> list[tuple[int, list[int]]]:
     return groups
 
 
-def _split_long(tokens: list[Token], indices: list[int], size: Callable[[list[int]], int], budget: int) -> list[list[int]]:
-    """Split one sentence at clause punctuation, then anywhere, to fit."""
+def _split_long(
+    tokens: list[Token], indices: list[int], size: Callable[[list[int]], int], budget: int,
+    word_starts: set[int] | None = None,
+) -> list[list[int]]:
+    """Split one sentence at clause punctuation, then between words, to fit."""
     if size(indices) <= budget:
         return [indices]
     parts: list[list[int]] = []
@@ -247,26 +250,44 @@ def _split_long(tokens: list[Token], indices: list[int], size: Callable[[list[in
         chunk: list[int] = []
         for i in part:
             if chunk and size(chunk + [i]) > budget:
-                out.append(chunk)
-                chunk = []
+                # Cut at the last word start in the chunk, so no word is split.
+                cut = len(chunk)
+                if word_starts:
+                    for k in range(len(chunk) - 1, 0, -1):
+                        if chunk[k] in word_starts:
+                            cut = k
+                            break
+                out.append(chunk[:cut])
+                chunk = chunk[cut:]
             chunk.append(i)
         if chunk:
             out.append(chunk)
     return out
 
 
+def _spoken(token: Token) -> str:
+    # The analysed traditional form: Google reads Hong Kong text best, and it
+    # carries the corrections made for simplified input.
+    return token.analysis or token.text
+
+
+def _word_starts(analysis: Analysis) -> set[int]:
+    return {w.start for w in analysis.words}
+
+
 def plan_natural(analysis: Analysis) -> list[Piece]:
     tokens = analysis.tokens
 
     def text_of(indices: list[int]) -> str:
-        return "".join(tokens[i].text for i in indices).strip()
+        return "".join(_spoken(tokens[i]) for i in indices).strip()
 
     def size(indices: list[int]) -> int:
         return len(text_of(indices).encode("utf-8"))
 
     pieces = []
+    starts = _word_starts(analysis)
     for sentence, indices in _sentence_token_groups(analysis):
-        for part in _split_long(tokens, indices, size, NATURAL_BUDGET_BYTES):
+        for part in _split_long(tokens, indices, size, NATURAL_BUDGET_BYTES, starts):
             if _speakable(tokens, part):
                 pieces.append(Piece(tokens=part, sentence=sentence, text=text_of(part)))
     return pieces
@@ -281,7 +302,7 @@ def _ssml_body(tokens: list[Token], indices: list[int]) -> tuple[str, dict[str, 
             name = f"t{i}"
             marks[name] = i
             parts.append(f'<mark name="{name}"/>')
-        parts.append(escape(token.text))
+        parts.append(escape(_spoken(token)))
     return "".join(parts), marks
 
 
@@ -294,8 +315,9 @@ def plan_clear(analysis: Analysis) -> list[Piece]:
         return len(_ssml_body(tokens, indices)[0].encode("utf-8")) + 16
 
     pieces: list[Piece] = []
+    starts = _word_starts(analysis)
     for sentence, indices in _sentence_token_groups(analysis):
-        for part in _split_long(tokens, indices, size, SSML_BUDGET_BYTES):
+        for part in _split_long(tokens, indices, size, SSML_BUDGET_BYTES, starts):
             body, marks = _ssml_body(tokens, part)
             pieces.append(Piece(tokens=part, sentence=sentence, ssml=f"<speak>{body}</speak>", marks=marks))
     return pieces

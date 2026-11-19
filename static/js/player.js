@@ -7,7 +7,7 @@ const SPEED_MIN = 0.5;
 const SPEED_MAX = 2.0;
 const SPEED_STEP = 0.1;
 
-export function createPlayer({ audio, ui, onPosition, onStateChange }) {
+export function createPlayer({ audio, ui, onPosition, onStateChange, onNavigate = () => {} }) {
   let tokenTimes = [];      // [{token, t}] sorted by t
   let sentenceTimes = [];   // [{start, end}] per sentence index
   let tokenSentence = [];   // token index -> sentence index
@@ -17,6 +17,7 @@ export function createPlayer({ audio, ui, onPosition, onStateChange }) {
   let frame = null;
   let stopAt = null;        // seconds; pause there (sentence replay)
   let seeking = false;
+  let preparing = false;
 
   audio.preservesPitch = true;
 
@@ -71,8 +72,40 @@ export function createPlayer({ audio, ui, onPosition, onStateChange }) {
     ui.seek.value = "0";
   }
 
-  function setControlsEnabled(enabled) {
-    for (const control of [ui.play, ui.prev, ui.next, ui.replay, ui.seek]) control.disabled = !enabled;
+  let enabled = false;
+  let suspended = false;   // while the passage is being edited
+
+  function setControlsEnabled(on) {
+    enabled = on;
+    applyEnabled();
+  }
+
+  function applyEnabled() {
+    const on = enabled && !suspended && !preparing;
+    for (const control of [ui.prev, ui.next, ui.replay, ui.seek]) control.disabled = !on;
+    ui.play.disabled = suspended || preparing || (!enabled && !retry);
+  }
+
+  // While audio is being made the play button shows a spinner; if making it
+  // failed, the play button tries again.
+  let retry = null;
+  function setPreparing(on) {
+    preparing = on;
+    ui.play.classList.toggle("preparing", on);
+    ui.play.querySelector("use").setAttribute("href", `${window.CANTO.sprite}#i-${on ? "loader-circle" : audio.paused ? "play" : "pause"}`);
+    ui.play.querySelector("svg").classList.toggle("spin", on);
+    ui.play.title = on ? "Preparing the audio…" : retry ? "Try again" : "Play (Space)";
+    applyEnabled();
+  }
+  function setRetry(fn) {
+    retry = fn;
+    ui.play.title = fn ? "Couldn't make the audio. Click to try again." : "Play (Space)";
+    applyEnabled();
+  }
+  function setSuspended(on) {
+    suspended = on;
+    if (on) audio.pause();
+    applyEnabled();
   }
 
   function sentenceAt(time) {
@@ -141,7 +174,13 @@ export function createPlayer({ audio, ui, onPosition, onStateChange }) {
   }
 
   function toggle() {
-    if (!audio.src) return;
+    if (retry && !audio.getAttribute("src")) {
+      const fn = retry;
+      setRetry(null);
+      fn();
+      return;
+    }
+    if (!audio.getAttribute("src")) return;
     if (audio.paused) {
       stopAt = null;
       play();
@@ -166,28 +205,37 @@ export function createPlayer({ audio, ui, onPosition, onStateChange }) {
     return last;
   }
 
+  const spoken = (i) => sentenceTimes[i] && sentenceTimes[i].end - sentenceTimes[i].start > 0.05;
+
   function jumpSentence(delta) {
     if (!sentenceTimes.length) return;
+    onNavigate();
     let index = currentSentence();
     // "Previous" from the middle of a sentence restarts it, like a music player.
     if (delta < 0 && audio.currentTime - sentenceTimes[index].start > 1.0) delta = 0;
-    index = Math.min(sentenceTimes.length - 1, Math.max(0, index + delta));
+    // Skip sentences with nothing spoken (an emoji on its own line).
+    let next = index + delta;
+    while (delta !== 0 && next >= 0 && next < sentenceTimes.length && !spoken(next)) next += Math.sign(delta);
+    index = Math.min(sentenceTimes.length - 1, Math.max(0, next));
     seekTo(sentenceTimes[index].start + 0.001, { andPlay: !audio.paused || delta === 0 });
   }
 
   function replaySentence() {
     if (!sentenceTimes.length) return;
+    onNavigate();
     const index = currentSentence();
     const s = sentenceTimes[index];
     seekTo(s.start + 0.001, { until: s.end });
   }
 
-  function playSentence(index) {
+  function playSentence(index, { andPlay = true } = {}) {
     const s = sentenceTimes[index];
-    if (s) seekTo(s.start + 0.001);
+    onNavigate();
+    if (s) seekTo(s.start + 0.001, { andPlay });
   }
 
   function playFromToken(tokenIndex) {
+    onNavigate();
     if (sync === "character" && tokenTimes.length) {
       // The first timed token at or after this one.
       let best = null;
@@ -207,7 +255,7 @@ export function createPlayer({ audio, ui, onPosition, onStateChange }) {
   audio.addEventListener("ended", () => { onStateChange(false); onPosition(null, null); });
   audio.addEventListener("seeked", () => tick());
 
-  ui.play.addEventListener("click", toggle);
+  ui.play.addEventListener("click", () => { onNavigate(); toggle(); });
   ui.prev.addEventListener("click", () => jumpSentence(-1));
   ui.next.addEventListener("click", () => jumpSentence(1));
   ui.replay.addEventListener("click", replaySentence);
@@ -215,6 +263,7 @@ export function createPlayer({ audio, ui, onPosition, onStateChange }) {
   ui.faster.addEventListener("click", () => setSpeed(speed + SPEED_STEP));
   ui.seek.addEventListener("input", () => {
     seeking = true;
+    onNavigate();
     if (audio.duration) audio.currentTime = (Number(ui.seek.value) / 1000) * audio.duration;
   });
   ui.seek.addEventListener("change", () => { seeking = false; tick(); });
@@ -226,6 +275,10 @@ export function createPlayer({ audio, ui, onPosition, onStateChange }) {
     load,
     unload,
     toggle,
+    setPreparing,
+    setRetry,
+    setSuspended,
+    currentSentence,
     pause: () => audio.pause(),
     jumpSentence,
     replaySentence,
@@ -234,6 +287,8 @@ export function createPlayer({ audio, ui, onPosition, onStateChange }) {
     slower: () => setSpeed(speed - SPEED_STEP),
     faster: () => setSpeed(speed + SPEED_STEP),
     get speed() { return speed; },
+    get synthesizedSpeed() { return synthesizedRate; },
+    get sync() { return sync; },
     get loaded() { return Boolean(audio.getAttribute("src")); },
     get playing() { return !audio.paused; },
   };

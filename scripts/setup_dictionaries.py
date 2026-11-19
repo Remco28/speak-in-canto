@@ -109,8 +109,15 @@ def build_segmenter_words() -> int:
                 merged[parts[0]] = int(parts[1])
 
     def add(word: str) -> None:
-        if len(word) > 1 and not re.search(r"[\s*，,·、。!！?？]", word):
-            merged[word] = max(merged.get(word, 0), freq.get(word, 0) * 50, 50)
+        # Dictionaries also list whole phrases (得閒飲茶, 食咗飯未呀). As words
+        # for splitting they swallow the words inside them, so a click on 咗
+        # would select the phrase. Keep long entries only when jieba already
+        # knows them as words (idioms) or words.hk sees them often.
+        if len(word) < 2 or re.search(r"[\s*，,·、。!！?？]", word):
+            return
+        if len(word) >= 4 and word not in merged and freq.get(word, 0) < 20:
+            return
+        merged[word] = max(merged.get(word, 0), freq.get(word, 0) * 50, 50)
 
     line_re = re.compile(r"^(\S+)\s+\S+\s+\[")
     for name in ("cedict", "canto"):

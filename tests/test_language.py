@@ -27,6 +27,10 @@ class TokenizeTests(unittest.TestCase):
             ],
         )
 
+    def test_quantities_times_and_clusters_stay_whole(self):
+        texts = [t.text for t in tokenize("1,000克 3:30 180°C ３．５ café 🇭🇰 1️⃣ Wi-Fi 15-20") if t.kind != "space"]
+        self.assertEqual(texts, ["1,000", "克", "3:30", "180°C", "３．５", "café", "🇭🇰", "1️⃣", "Wi-Fi", "15-20"])
+
     def test_offsets_point_into_the_text(self):
         text = "我哋 OK，好呀"
         for token in tokenize(text):
@@ -76,7 +80,29 @@ class AnalyzerTests(unittest.TestCase):
     def test_sentences_split_on_end_punctuation_and_lines(self):
         analysis = self.analyzer.analyze("阿媽：飲茶OK？\n細佬：好呀！👍🏻\n記得「早啲」。好。")
         sentences = ["".join(t.text for t in analysis.tokens[a:b]) for a, b in analysis.sentences]
-        self.assertEqual(sentences, ["阿媽：飲茶OK？", "細佬：好呀！", "👍🏻", "記得「早啲」。", "好。"])
+        self.assertEqual(sentences, ["阿媽：飲茶OK？", "細佬：好呀！👍🏻", "記得「早啲」。", "好。"])
+
+    def test_a_plain_period_ends_a_chat_sentence_but_not_a_number(self):
+        analysis = self.analyzer.analyze("我去啦.你呢？食2.5粒。")
+        sentences = ["".join(t.text for t in analysis.tokens[a:b]) for a, b in analysis.sentences]
+        self.assertEqual(sentences, ["我去啦.", "你呢？", "食2.5粒。"])
+
+    def test_words_do_not_borrow_readings_across_a_boundary(self):
+        self.assertEqual(self.jyutping("我會長高"), "ngo5 wui5 zoeng2 gou1")
+
+    def test_cantonese_characters_that_look_simplified_are_left_alone(self):
+        analysis = self.analyzer.analyze("佢過嚟睇吓")
+        self.assertEqual(analysis.script, "traditional")
+        self.assertEqual([t.analysis for t in analysis.tokens][-1], "吓")
+
+    def test_a_lone_simplified_character_in_traditional_text_is_converted(self):
+        analysis = self.analyzer.analyze("呢個係頭发")
+        self.assertEqual(analysis.tokens[-1].analysis, "髮")
+
+    def test_numbers_merge_into_one_word(self):
+        analysis = self.analyzer.analyze("大約十二度")
+        words = ["".join(t.text for t in analysis.tokens[w.start:w.end]) for w in analysis.words]
+        self.assertTrue(any(w.startswith("十二") for w in words), words)
 
     @unittest.skipUnless(SEGMENTER.exists(), "dictionary data not installed")
     def test_words_split_where_a_reader_expects(self):
@@ -145,6 +171,8 @@ class LexiconTests(unittest.TestCase):
         self.assertEqual(normalize_jyutping("Haa1  Gaau2"), "haa1 gaau2")
         self.assertEqual(normalize_jyutping("ha ma"), "")
         self.assertEqual(clean_sense("CL:個|个[ge4]"), "measure word: 個")
+        self.assertEqual(clean_sense("Taiwan pr. [le4 se4]"), "")
+        self.assertEqual(clean_sense("rubbish, Taiwan pr. [le4 se4]"), "rubbish")
 
 
 class WordLookupTests(unittest.TestCase):

@@ -23,23 +23,37 @@ TRANSLATE_SYSTEM = (
     "line by line. Convey colloquial Hong Kong Cantonese, slang and sentence-final "
     "particles by their meaning and tone rather than word for word. Leave text that is "
     "already English as it is. If a numbered item has nothing to translate (an emoji, "
-    "a name on its own, punctuation), return it unchanged. No notes or romanization."
+    "a name on its own, punctuation), return it unchanged. No notes or romanization.\n"
+    "If the JSON has a translate_only list, return only those numbers; the rest are context."
 )
 
 MEANING_SYSTEM = (
     "You help someone who speaks Cantonese but reads few characters. Given a short "
-    "piece of text and one word from it, say what that word means there, in plain English.\n"
+    "piece of text, one word from it, and the dictionary senses listed for that word, "
+    "say what the word means there.\n"
     "The text may be a chat message, a news sentence, a recipe step, a product label or "
-    "a list; that is normal, so give the most likely meaning without commenting on the text.\n"
-    "The meaning is a gloss of at most 12 words, like a dictionary would give for this use: "
-    "no Chinese characters, no romanization, no hedging. If the word is a particle or "
-    "grammatical marker, say what it does here (for example: marks a question; softens a request)."
+    "a list; that is normal.\n"
+    "- meaning: a gloss of at most 12 words in plain English, like a dictionary gives for "
+    "this use. No Chinese characters or romanization. If the word is a particle or "
+    "grammatical marker, say what it does here (for example: softens a request).\n"
+    "- sense: the number of the listed sense that fits this use, or 0 if none fits.\n"
+    "- sure: false if the text is too short or unclear to tell, or if the word as given "
+    "looks wrongly cut from the text (it may be part of a longer word, or two words); "
+    "true otherwise.\n"
+    "- spoken: if the word is formal or written-style Chinese that people rarely say in "
+    "everyday Cantonese, the everyday spoken word in characters followed by its Jyutping "
+    "(for example: 講 gong2). Otherwise an empty string."
 )
 
 _MEANING_SCHEMA = {
     "type": "object",
-    "properties": {"meaning": {"type": "string"}},
-    "required": ["meaning"],
+    "properties": {
+        "meaning": {"type": "string"},
+        "sense": {"type": "integer"},
+        "sure": {"type": "boolean"},
+        "spoken": {"type": "string"},
+    },
+    "required": ["meaning", "sense", "sure", "spoken"],
     "additionalProperties": False,
 }
 
@@ -80,6 +94,14 @@ class SentenceTranslation:
     model: str
 
 
+@dataclass(slots=True)
+class WordMeaning:
+    meaning: str
+    sense: int = 0      # 1-based index into the senses given, 0 for none
+    sure: bool = True
+    spoken: str = ""
+
+
 class AnthropicTranslationService:
     def __init__(
         self,
@@ -112,10 +134,23 @@ class AnthropicTranslationService:
             return fn(client)
 
     def translate_sentences(self, sentences: list[str]) -> SentenceTranslation:
-        payload = json.dumps(
-            {"sentences": [{"n": i + 1, "text": s} for i, s in enumerate(sentences)]},
-            ensure_ascii=False,
-        )
+        english, model = self._translate_numbered(sentences)
+        # A sentence with words in it must get an English line. Ask once more
+        # for any that came back missing, with the whole passage as context.
+        missing = [i for i, (src, en) in enumerate(zip(sentences, english)) if not en and _has_words(src)]
+        if missing:
+            retry, _ = self._translate_numbered(sentences, only=missing)
+            for i in missing:
+                english[i] = retry[i]
+        if not any(english):
+            raise TranslationServiceError("The translation came back empty.")
+        return SentenceTranslation(sentences=english, model=model)
+
+    def _translate_numbered(self, sentences: list[str], only: list[int] | None = None) -> tuple[list[str], str]:
+        body: dict = {"sentences": [{"n": i + 1, "text": s} for i, s in enumerate(sentences)]}
+        if only is not None:
+            body["translate_only"] = [i + 1 for i in only]
+        payload = json.dumps(body, ensure_ascii=False)
 
         def call(client):
             response = self._create(client, {
@@ -130,16 +165,14 @@ class AnthropicTranslationService:
             except (ValueError, KeyError, TypeError) as exc:
                 raise TranslationServiceError("The translation came back in an unexpected form. Try again.") from exc
             by_number = {int(item["n"]): str(item["english"]).strip() for item in items if isinstance(item, dict) and "n" in item}
-            english = [by_number.get(i + 1, "") for i in range(len(sentences))]
-            if not any(english):
-                raise TranslationServiceError("The translation came back empty.")
-            return SentenceTranslation(sentences=english, model=str(getattr(response, "model", "") or self.model))
+            return [by_number.get(i + 1, "") for i in range(len(sentences))], str(getattr(response, "model", "") or self.model)
 
         return self._with_client(call)
 
-    def meaning_in_context(self, sentence: str, word: str, jyutping: str = "") -> str:
+    def meaning_in_context(self, sentence: str, word: str, jyutping: str = "", senses: list[str] | None = None) -> WordMeaning:
         said = f" (said {jyutping})" if jyutping else ""
-        prompt = f"Text: {sentence}\nWord: {word}{said}"
+        listed = "\n".join(f"{i + 1}. {sense}" for i, sense in enumerate(senses or [])) or "(none listed)"
+        prompt = f"Text: {sentence}\nWord: {word}{said}\nDictionary senses:\n{listed}"
 
         def call(client):
             response = self._create(client, {
@@ -150,11 +183,23 @@ class AnthropicTranslationService:
             })
             text = self._text(response, too_long="The explanation was cut off.")
             try:
-                meaning = str(json.loads(text)["meaning"]).strip()
-            except (ValueError, KeyError, TypeError):
-                meaning = text.strip()
-            words = meaning.split()
-            return " ".join(words[:20]) + ("…" if len(words) > 20 else "")
+                data = json.loads(text)
+            except ValueError:
+                data = {"meaning": text}
+            words = str(data.get("meaning", "")).split()
+            meaning = " ".join(words[:20]) + ("…" if len(words) > 20 else "")
+            try:
+                sense = int(data.get("sense", 0))
+            except (TypeError, ValueError):
+                sense = 0
+            if not 0 <= sense <= len(senses or []):
+                sense = 0
+            return WordMeaning(
+                meaning=meaning,
+                sense=sense,
+                sure=bool(data.get("sure", True)),
+                spoken=str(data.get("spoken", "") or "").strip()[:40],
+            )
 
         return self._with_client(call)
 
@@ -195,6 +240,10 @@ class AnthropicTranslationService:
         if not text:
             raise TranslationServiceError("Claude's answer was empty.")
         return text
+
+
+def _has_words(text: str) -> bool:
+    return any(ch.isalnum() for ch in text)
 
 
 def _short(message: object, limit: int = 200) -> str:

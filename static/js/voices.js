@@ -1,42 +1,53 @@
-// The voice menu: voices grouped by kind, a sample button on each, pinned
-// favourites first, and the choice remembered between visits.
+// The voice menu: pinned voices first, then clear voices (they follow each
+// character), then natural voices, each with a sample button. The choice is
+// remembered between visits.
 
 import { el, getJSON, icon, postJSON, store } from "./util.js";
 
 export function createVoicePicker({ button, label, menu, sampleAudio, onChange, onError }) {
-  let groups = [];          // [{id, title, note, voices: [...]}]
-  let voices = new Map();   // id -> voice
+  let groups = [];          // [{id, title, kind, note, voices: [...]}]
+  let voices = new Map();   // id -> voice (with .kind)
   let selected = store.get("voice", null);
   let pins = new Set(store.get("voicePins", []));
-  let sampling = null;
+  let sampleRequest = 0;
 
   async function load() {
+    let data = { groups: [], default: null };
     try {
-      const data = await getJSON("/api/voices");
-      groups = data.groups || [];
+      data = await getJSON("/api/voices");
     } catch (_err) {
-      groups = [];
+      // Handled below as "no voices".
     }
+    groups = data.groups || [];
     voices = new Map();
-    groups.forEach((g) => g.voices.forEach((v) => voices.set(v.id, { ...v, group: g.id })));
-    if (!voices.has(selected)) selected = groups[0]?.default || groups[0]?.voices[0]?.id || null;
+    groups.forEach((g) => g.voices.forEach((v) => voices.set(v.id, v)));
+    if (!voices.has(selected)) selected = data.default || groups[0]?.voices[0]?.id || null;
     updateLabel();
-    if (!voices.size) onError("No voices are available. Check the Google credentials in .env.");
+    if (!voices.size) onError("No voices are available. Check the Google Text-to-Speech credentials in .env.");
+  }
+
+  function describe(voice) {
+    return voice ? `${voice.kind} · ${voice.name}` : "Voice";
   }
 
   function updateLabel() {
     const voice = voices.get(selected);
-    label.textContent = voice ? voice.name : "Voice";
-    button.title = voice ? `Voice: ${voice.name}, ${voice.group_title || ""}`.replace(/, $/, "") : "Voice";
+    label.textContent = describe(voice);
+    button.title = voice
+      ? `Voice: ${voice.kind === "Clear" ? "follows each character" : "highlights each sentence"}`
+      : "Voice";
   }
 
   function render() {
     menu.replaceChildren();
-    groups.forEach((group, gi) => {
-      if (gi > 0) menu.appendChild(el("div", { class: "menu-divider", role: "separator" }));
-      menu.appendChild(el("div", { class: "menu-group" }, group.title, el("span", { class: "menu-group-note", text: group.note })));
-      const ordered = [...group.voices].sort((a, b) => Number(pins.has(b.id)) - Number(pins.has(a.id)));
-      ordered.forEach((voice) => menu.appendChild(row(voice)));
+    const pinned = [...pins].map((id) => voices.get(id)).filter(Boolean);
+    const sections = [];
+    if (pinned.length) sections.push({ title: "Pinned", note: "", voices: pinned });
+    groups.forEach((g) => sections.push({ title: g.title, note: g.note, voices: g.voices.filter((v) => !pins.has(v.id)) }));
+    sections.filter((sec) => sec.voices.length).forEach((section, index) => {
+      if (index > 0) menu.appendChild(el("div", { class: "menu-divider", role: "separator" }));
+      menu.appendChild(el("div", { class: "menu-group" }, section.title, section.note ? el("span", { class: "menu-group-note", text: section.note }) : null));
+      section.voices.forEach((voice) => menu.appendChild(row(voice)));
     });
   }
 
@@ -44,21 +55,24 @@ export function createVoicePicker({ button, label, menu, sampleAudio, onChange, 
     const isCurrent = voice.id === selected;
     const choose = el("button", {
       type: "button", class: "menu-item", role: "option", "aria-selected": isCurrent ? "true" : "false",
-      onclick: () => choose_(voice.id),
-    }, el("span", { text: voice.name }), el("span", { class: "caption", text: voice.detail || "" }));
+      onclick: () => pick(voice.id),
+    },
+    el("span", { class: "menu-check" }, isCurrent ? icon("check") : null),
+    el("span", { text: pins.has(voice.id) ? describe(voice) : voice.name }),
+    el("span", { class: "caption", text: voice.detail || "" }));
     const sample = el("button", {
       type: "button", class: "btn ghost icon-only", title: `Hear ${voice.name}`,
       onclick: (e) => { e.stopPropagation(); playSample(voice, sample); },
     }, icon("play"), el("span", { class: "visually-hidden", text: `Hear ${voice.name}` }));
     const pin = el("button", {
       type: "button", class: "btn ghost icon-only pin", "aria-pressed": pins.has(voice.id) ? "true" : "false",
-      title: pins.has(voice.id) ? "Unpin" : "Pin to top",
+      title: pins.has(voice.id) ? "Unpin" : "Pin to the top",
       onclick: (e) => { e.stopPropagation(); togglePin(voice.id); },
-    }, icon("star"), el("span", { class: "visually-hidden", text: "Pin to top" }));
+    }, icon("star"), el("span", { class: "visually-hidden", text: pins.has(voice.id) ? "Unpin" : "Pin to the top" }));
     return el("div", { class: isCurrent ? "menu-row current" : "menu-row" }, choose, sample, pin);
   }
 
-  function choose_(id) {
+  function pick(id) {
     selected = id;
     store.set("voice", id);
     updateLabel();
@@ -74,18 +88,19 @@ export function createVoicePicker({ button, label, menu, sampleAudio, onChange, 
     render();
   }
 
+  // The latest sample request wins; an earlier one that finishes later is dropped.
   async function playSample(voice, sampleButton) {
-    if (sampling) return;
-    sampling = voice.id;
+    const request = ++sampleRequest;
+    sampleAudio.pause();
     sampleButton.replaceChildren(icon("loader-circle", "spin"));
     try {
       const data = await postJSON("/api/voices/sample", { voice: voice.id });
+      if (request !== sampleRequest) return;
       sampleAudio.src = data.audio_url;
       await sampleAudio.play();
     } catch (err) {
-      onError(err.message || "Couldn't play the sample.");
+      if (request === sampleRequest && err.name !== "AbortError") onError(err.message || "Couldn't play the sample.");
     } finally {
-      sampling = null;
       sampleButton.replaceChildren(icon("play"), el("span", { class: "visually-hidden", text: `Hear ${voice.name}` }));
     }
   }

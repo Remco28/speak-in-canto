@@ -47,9 +47,10 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(data["speech"]["configured"])
 
     def test_voices_grouped(self):
-        groups = self.client.get("/api/voices").get_json()["groups"]
-        self.assertEqual([g["id"] for g in groups], ["natural", "clear"])
-        self.assertEqual(groups[0]["note"], "Highlight each sentence")
+        data = self.client.get("/api/voices").get_json()
+        self.assertEqual([g["id"] for g in data["groups"]], ["clear", "natural"])
+        self.assertEqual(data["groups"][0]["voices"][0]["name"], "A")
+        self.assertEqual(data["default"], "yue-HK-Chirp3-HD-Achernar")
 
     def test_passage(self):
         data = self.post("/api/passage", {"text": PASSAGE}).get_json()
@@ -105,8 +106,11 @@ class ApiTests(unittest.TestCase):
 
     def test_word_meaning_is_cached(self):
         start, end = self.word_span(PASSAGE, "飲茶")
+        self.services.lexicon.get()
         first = self.post("/api/word/meaning", {"text": PASSAGE, "start": start, "end": end}).get_json()
         self.assertEqual(first["meaning"], "meaning of 飲茶")
+        self.assertEqual(first["sense"], 2)
+        self.assertTrue(first["sense_text"])
         self.post("/api/word/meaning", {"text": PASSAGE, "start": start, "end": end})
         calls = [c for c in self.services.fake_translator.calls if c[0] == "meaning"]
         self.assertEqual(len(calls), 1)
@@ -136,6 +140,17 @@ class ApiTests(unittest.TestCase):
         self.post("/api/english", {"text": PASSAGE})
         calls = [c for c in self.services.fake_translator.calls if c[0] == "translate"]
         self.assertEqual(len(calls), 1)
+
+    def test_say_an_example(self):
+        data = self.post("/api/say", {"text": "我哋去飲茶。", "voice": "yue-HK-Standard-A"}).get_json()
+        self.assertIn("audio_url", data)
+        self.assertEqual(self.post("/api/say", {"text": "好" * 121, "voice": "yue-HK-Standard-A"}).status_code, 413)
+
+    def test_status_reports_missing_word_list(self):
+        data = self.client.get("/api/status").get_json()["dictionary"]
+        self.assertTrue(data["available"])
+        self.assertFalse(data["complete"])
+        self.assertIn("missing-segmenter.txt", data["message"])
 
     def test_voice_sample_is_cached(self):
         first = self.post("/api/voices/sample", {"voice": "yue-HK-Chirp3-HD-Achernar"}).get_json()

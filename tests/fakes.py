@@ -10,7 +10,7 @@ from services.google_voice import Voice
 from services.lexicon import LexiconStore
 from services.speech import PieceCache, SpeechService
 from services.text_analysis import Analyzer
-from services.translation_anthropic import SentenceTranslation
+from services.translation_anthropic import SentenceTranslation, WordMeaning
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -113,9 +113,9 @@ class FakeTranslator:
         self.calls.append(("translate", sentences))
         return SentenceTranslation(sentences=[f"EN:{s}" for s in sentences], model="claude-sonnet-5-5")
 
-    def meaning_in_context(self, sentence, word, jyutping=""):
-        self.calls.append(("meaning", sentence, word, jyutping))
-        return f"meaning of {word}"
+    def meaning_in_context(self, sentence, word, jyutping="", senses=None):
+        self.calls.append(("meaning", sentence, word, jyutping, senses))
+        return WordMeaning(meaning=f"meaning of {word}", sense=2 if senses and len(senses) > 1 else 0, sure=True, spoken="")
 
 
 def fake_services(directory: Path | None = None) -> Services:
@@ -123,13 +123,15 @@ def fake_services(directory: Path | None = None) -> Services:
     files = write_dictionary(directory)
     voice = FakeVoice()
     translator = FakeTranslator()
+    lexicon = LexiconStore(files["cedict"], files["canto"], files["readings"], files["wordshk"])
     services = Services(
         analyzer=Analyzer(
             segmenter_words=directory / "missing-segmenter.txt",  # jieba's own list
             overrides_path=ROOT / "data" / "overrides.tsv",
             cache_dir=directory / "cache",
+            lexicon_provider=lexicon.peek,
         ),
-        lexicon=LexiconStore(files["cedict"], files["canto"], files["readings"], files["wordshk"]),
+        lexicon=lexicon,
         voice=voice,
         speech=SpeechService(voice, PieceCache(directory / "speech"), duration=fake_duration, max_workers=2),
         config={},

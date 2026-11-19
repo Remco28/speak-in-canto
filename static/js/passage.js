@@ -3,26 +3,46 @@
 
 import { el } from "./util.js";
 
-const FOLLOW_PAUSE_MS = 4000;
-
-export function createPassageView({ container, scroller, onWordClick }) {
+export function createPassageView({ container, scroller, onWordClick, onFollowChange = () => {} }) {
   let analysis = null;
-  let cells = [];        // token index -> {ch, syl} elements
+  let cells = [];        // token index -> {cell, ch, syl} elements
   let words = [];        // word index -> word element
   let sentences = [];    // sentence index -> array of sentence elements (one per paragraph piece)
   let speakingToken = null;
   let speakingSentence = null;
   let selectedWord = null;
-  let lastManualScroll = 0;
-  let programmaticScroll = false;
+  // Follow-along: the view keeps the spoken line in sight until the reader
+  // scrolls away themselves; then it stays put and offers a way back.
+  let following = true;
+  let programmaticUntil = 0;
+  let speakingTarget = null;
 
-  scroller.addEventListener("scroll", () => {
-    if (programmaticScroll) {
-      programmaticScroll = false;
-      return;
-    }
-    lastManualScroll = performance.now();
-  }, { passive: true });
+  function scrollBy(delta) {
+    programmaticUntil = performance.now() + 250;
+    scroller.scrollTop += delta;
+  }
+
+  function setFollowing(on) {
+    if (following === on) return;
+    following = on;
+    onFollowChange(on);
+  }
+
+  const userScrolled = () => {
+    if (performance.now() < programmaticUntil || speakingTarget === null) return;
+    setFollowing(false);
+  };
+  scroller.addEventListener("wheel", userScrolled, { passive: true });
+  scroller.addEventListener("touchmove", userScrolled, { passive: true });
+  scroller.addEventListener("keydown", (event) => {
+    if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(event.key)) userScrolled();
+  });
+  scroller.addEventListener("mousedown", (event) => {
+    // Dragging the scrollbar.
+    if (event.offsetX > scroller.clientWidth) userScrolled();
+  });
+
+  const OPENERS = new Set([..."「『（(【《〈“‘［[{"]);
 
   function render(data) {
     analysis = data;
@@ -34,13 +54,24 @@ export function createPassageView({ container, scroller, onWordClick }) {
     speakingSentence = null;
     selectedWord = null;
 
+    // Layout: paragraph > sentence > chunk > word > cell. A cell is one
+    // syllable over one character, so each syllable sits over its own
+    // character. A chunk keeps a word together with the punctuation around
+    // it: closing marks join the word before, opening marks the word after,
+    // so no line starts with 。 or ends with 「.
     let para = el("p", { class: "para" });
     let sentenceEl = null;
     let sentenceIndex = -1;
     let wordEl = null;
-    let wordIndex = -1;
+    let wordIndex = null;
+    let chunk = null;
+    let pendingOpeners = [];
 
-    const closeWord = () => { wordEl = null; wordIndex = -1; chunk = null; };
+    const closeWord = () => { wordEl = null; wordIndex = null; chunk = null; };
+    const flushOpeners = (target) => {
+      pendingOpeners.forEach((node) => target.appendChild(node));
+      pendingOpeners = [];
+    };
     const openSentence = (index) => {
       sentenceEl = el("span", { class: "sentence", "data-s": index });
       sentences[index].push(sentenceEl);
@@ -48,22 +79,21 @@ export function createPassageView({ container, scroller, onWordClick }) {
       para.appendChild(sentenceEl);
       closeWord();
     };
-
-    // Each word is two rows: its Jyutping syllables, then its characters.
-    // Punctuation joins the word before it, so it never starts a line.
-    let jpRow = null;
-    let hzRow = null;
-    let chunk = null;   // a word plus the punctuation after it; never broken across lines
+    const cellFor = (token, i, extraClass = "") => {
+      const syl = el("span", { class: "syl", lang: "yue-Latn", text: token.jp || "" });
+      const ch = el("span", { class: "ch", text: token.t });
+      const cell = el("span", { class: `cell ${cellClass(token.k)} ${extraClass}`.trim(), "data-t": i }, syl, ch);
+      cells[i] = { cell, ch, syl: token.jp ? syl : null };
+      return cell;
+    };
     const newWord = (index, lookup) => {
       chunk = el("span", { class: "chunk" });
-      wordEl = el("span", { class: lookup ? "word" : "word plain", "data-w": index ?? "" });
-      jpRow = el("span", { class: "jp-row" });
-      hzRow = el("span", { class: "hz-row" });
-      wordEl.append(jpRow, hzRow);
+      flushOpeners(chunk);
+      wordEl = el("span", { class: lookup ? "word" : "word plain" });
       chunk.appendChild(wordEl);
       if (index !== null && index !== undefined) {
+        wordEl.dataset.w = String(index);
         words[index] = wordEl;
-        if (lookup) wordEl.addEventListener("click", () => onWordClick(index));
       }
       sentenceEl.appendChild(chunk);
       wordIndex = index;
@@ -71,6 +101,7 @@ export function createPassageView({ container, scroller, onWordClick }) {
 
     data.tokens.forEach((token, i) => {
       if (token.k === "newline") {
+        if (pendingOpeners.length && sentenceEl) { newWord(null, false); }
         if (para.childNodes.length) container.appendChild(para);
         para = el("p", { class: "para" });
         sentenceEl = null;
@@ -83,37 +114,44 @@ export function createPassageView({ container, scroller, onWordClick }) {
         closeWord();
         return;
       }
-      const ch = el("span", { class: `ch ${cellClass(token.k)}`.trim(), "data-t": i, text: token.t });
-      cells[i] = { ch, syl: null };
       if (token.k === "punct") {
-        if (!chunk) newWord(null, false);
-        chunk.appendChild(el("span", { class: "punct-col" }, el("span", { class: "jp-row" }), el("span", { class: "hz-row" }, ch)));
+        const cell = cellFor(token, i, "punct");
+        if (OPENERS.has(token.t)) pendingOpeners.push(cell);
+        else if (chunk) chunk.appendChild(cell);
+        else {
+          newWord(null, false);
+          chunk.appendChild(cell);
+        }
         return;
       }
       if (token.w !== wordIndex || !wordEl) newWord(token.w, Boolean(data.words[token.w]?.lookup));
-      if (token.jp) {
-        const syl = el("span", { class: "syl", text: token.jp });
-        jpRow.appendChild(syl);
-        cells[i].syl = syl;
-      }
-      hzRow.appendChild(ch);
+      wordEl.appendChild(cellFor(token, i));
     });
+    if (pendingOpeners.length && sentenceEl) newWord(null, false);
     if (para.childNodes.length) container.appendChild(para);
     scroller.scrollTop = 0;
+    speakingTarget = null;
+    setFollowing(true);
   }
+
+  // One listener for the whole passage: which word, and which character in it.
+  container.addEventListener("click", (event) => {
+    const wordNode = event.target.closest(".word:not(.plain)");
+    if (!wordNode || !container.contains(wordNode)) return;
+    const cellNode = event.target.closest(".cell");
+    const token = cellNode ? Number(cellNode.dataset.t) : null;
+    onWordClick(Number(wordNode.dataset.w), token);
+  });
 
   function cellClass(kind) {
     if (kind === "latin" || kind === "num") return "latin";
-    if (kind === "punct") return "punct";
     if (kind === "other") return "symbol";
     return "";
   }
 
   function mark(index, on) {
-    const cell = index !== null ? cells[index] : null;
-    if (!cell) return;
-    cell.ch.classList.toggle("speaking", on);
-    cell.syl?.classList.toggle("speaking", on);
+    const entry = index !== null ? cells[index] : null;
+    if (entry) entry.cell.classList.toggle("speaking", on);
   }
 
   function setSpeaking(tokenIndex, sentenceIndex) {
@@ -129,20 +167,22 @@ export function createPassageView({ container, scroller, onWordClick }) {
         sentences[sentenceIndex]?.forEach((s) => s.classList.add("speaking"));
       }
     }
-    const target = tokenIndex !== null ? cells[tokenIndex]?.ch : sentenceIndex !== null ? sentences[sentenceIndex]?.[0] : null;
-    if (target) follow(target);
+    speakingTarget = tokenIndex !== null ? cells[tokenIndex]?.cell : sentenceIndex !== null ? sentences[sentenceIndex]?.[0] : null;
+    if (speakingTarget && following) follow(speakingTarget);
   }
 
-  // Keep the spoken line in view, unless the reader scrolled away recently.
-  function follow(target) {
-    if (performance.now() - lastManualScroll < FOLLOW_PAUSE_MS) return;
+  function follow(target, force = false) {
     const box = target.getBoundingClientRect();
     const view = scroller.getBoundingClientRect();
     const margin = 80;
-    if (box.top < view.top + margin || box.bottom > view.bottom - margin) {
-      programmaticScroll = true;
-      scroller.scrollTop += box.top - view.top - view.height * 0.3;
+    if (force || box.top < view.top + margin || box.bottom > view.bottom - margin) {
+      scrollBy(box.top - view.top - view.height * 0.3);
     }
+  }
+
+  function resumeFollow() {
+    setFollowing(true);
+    if (speakingTarget) follow(speakingTarget, true);
   }
 
   function select(wordIndex) {
@@ -155,10 +195,7 @@ export function createPassageView({ container, scroller, onWordClick }) {
         node.classList.add("selected");
         const box = node.getBoundingClientRect();
         const view = scroller.getBoundingClientRect();
-        if (box.top < view.top || box.bottom > view.bottom) {
-          programmaticScroll = true;
-          scroller.scrollTop += box.top - view.top - view.height * 0.3;
-        }
+        if (box.top < view.top || box.bottom > view.bottom) scrollBy(box.top - view.top - view.height * 0.3);
       }
     }
   }
@@ -169,10 +206,7 @@ export function createPassageView({ container, scroller, onWordClick }) {
     if (selectedWord !== null) words[selectedWord]?.classList.remove("selected");
     container.querySelectorAll(".picked").forEach((c) => c.classList.remove("picked"));
     selectedWord = null;
-    for (let i = startToken; i < endToken; i += 1) {
-      cells[i]?.ch.classList.add("picked");
-      cells[i]?.syl?.classList.add("picked");
-    }
+    for (let i = startToken; i < endToken; i += 1) cells[i]?.cell.classList.add("picked");
   }
 
   function clearSelection() {
@@ -191,6 +225,8 @@ export function createPassageView({ container, scroller, onWordClick }) {
     selectRange,
     clearSelection,
     setJyutpingVisible,
+    resumeFollow,
+    sentenceOfToken: (token) => analysis?.tokens[token]?.s ?? null,
     get analysis() { return analysis; },
     get selectedWord() { return selectedWord; },
   };

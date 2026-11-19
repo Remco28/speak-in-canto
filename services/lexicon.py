@@ -29,6 +29,9 @@ _CJK = r"㐀-䶿一-鿿豈-﫿\U00020000-\U0002ceaf"
 _CROSSREF_RE = re.compile(rf"([{_CJK}]+)(?:\|[{_CJK}]+)?\[[a-zA-Z0-9 :,·]+\]")
 # CC-Canto's own measure-word style: "种zhǒng [种]"
 _TONE_MARKED_REF_RE = re.compile(rf"([{_CJK}]+)[a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜü]+\s*\[[{_CJK}]+\]")
+# "Taiwan pr. [le4 se4]", "also pr. [ni4]": a Mandarin pronunciation note.
+_PR_NOTE_RE = re.compile(r"[,;]?\s*(?:(?:Taiwan|Tw|also|old|colloquial|Beijing)\s+)?pr\.\s*\[[^\]]*\]", re.I)
+_BARE_PINYIN_RE = re.compile(r"\s*\[[a-zA-Z]+[1-5](?:\s+[a-zA-Z]+[1-5])*\]")
 _MEASURE_PREFIX_RE = re.compile(r"(?:^|(?<=\s))(?:CL|M):\s*")
 _JYUTPING_SYLLABLE_RE = re.compile(r"^[a-z]+[1-6]$")
 
@@ -42,6 +45,8 @@ _LOW_VALUE_PREFIXES = (
     "see also",
     "erhua variant",
     "surname ",
+    "a surname",
+    "(surname)",
     "(japanese surname)",
     "(old)",
     "(archaic)",
@@ -98,6 +103,8 @@ def clean_sense(text: str) -> str:
     """Remove Mandarin pinyin and simplified duplicates from one gloss."""
     text = _TONE_MARKED_REF_RE.sub(r"\1", text)
     text = _CROSSREF_RE.sub(r"\1", text)
+    text = _PR_NOTE_RE.sub("", text)
+    text = _BARE_PINYIN_RE.sub("", text)
     text = _MEASURE_PREFIX_RE.sub("measure word: ", text)
     text = re.sub(r"\s+", " ", text).strip(" ;,/")
     return text
@@ -266,7 +273,7 @@ def load_lexicon(
     return lexicon
 
 
-CACHE_FORMAT = 3  # bump when Entry or the parsing changes
+CACHE_FORMAT = 4  # bump when Entry or the parsing changes
 
 
 def _cache_key(paths: tuple[Path | None, ...]) -> str:
@@ -337,6 +344,10 @@ class LexiconStore:
                     raise self._error
             return self._lexicon
 
+    def peek(self) -> Lexicon | None:
+        """The dictionary if it has finished loading, without waiting."""
+        return self._lexicon
+
     def warm(self) -> None:
         threading.Thread(target=self._warm_quietly, name="lexicon-warm", daemon=True).start()
 
@@ -346,13 +357,17 @@ class LexiconStore:
         except LexiconUnavailable:
             pass
 
-    def status(self) -> dict:
-        """Cheap: never waits for the dictionary to finish loading."""
+    def status(self, extra: tuple[Path, ...] = ()) -> dict:
+        """Cheap: never waits for the dictionary to finish loading. `extra` are
+        other data files the app uses (the word list for splitting)."""
+        fix = "Run: .venv/bin/python scripts/setup_dictionaries.py"
         if not all(p is not None and p.exists() for p in self._paths[:2]):
-            return {
-                "available": False,
-                "message": "the dictionary is not installed. Run: .venv/bin/python scripts/setup_dictionaries.py",
-                "words": 0,
-            }
+            return {"available": False, "complete": False, "message": f"the dictionary is not installed. {fix}", "words": 0}
+        missing = [p.name for p in (*self._paths[2:], *extra) if p is not None and not p.exists()]
         loaded = self._lexicon
-        return {"available": True, "message": "", "words": loaded.size if loaded else None}
+        return {
+            "available": True,
+            "complete": not missing,
+            "message": f"some dictionary files are missing ({', '.join(missing)}). {fix}" if missing else "",
+            "words": loaded.size if loaded else None,
+        }
