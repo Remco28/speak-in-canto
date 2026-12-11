@@ -57,3 +57,9 @@ data/dictionaries/*.txt
 # Overhaul: dictionary data, caches
 data/dictionaries/*.csv
 instance/
+
+# Agent Office (machine-local, never committed)
+AGENTS.md
+CLAUDE.md
+.agents/
+.claude/
